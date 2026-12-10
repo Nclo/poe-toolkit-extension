@@ -1,0 +1,273 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Poe Toolkit 设置 · 流放之路工具箱</title>
+<style>
+  *{box-sizing:border-box;margin:0;padding:0}
+  :root{
+    --bg:#0d0f13;--panel:#14161c;--card:#171a20;--line:#2b2f38;
+    --text:#e8e6e1;--sub:#9a9995;--dim:#6b6a67;
+    --ac:#4aa8c9;--green:#7fc98a;--gold:#d9a35f;
+  }
+  html,body{height:100%}
+  body{
+    background:radial-gradient(ellipse at top,#1a1d24 0%,#0d0f13 60%);
+    color:var(--text);font:13px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI","Microsoft YaHei",sans-serif;
+    display:flex;
+  }
+  /* 左侧导航 */
+  aside{
+    width:190px;flex:none;background:#101116;border-right:1px solid var(--line);
+    display:flex;flex-direction:column;padding:18px 12px 14px;
+  }
+  .brand{font-size:18px;font-weight:800;letter-spacing:.6px;color:var(--gold);padding:0 8px 2px}
+  .brand small{display:block;font-size:10px;font-weight:500;color:var(--dim);letter-spacing:0;margin-top:2px}
+  nav{margin-top:18px;display:flex;flex-direction:column;gap:2px}
+  nav button{
+    text-align:left;padding:8px 10px;border:1px solid transparent;border-radius:9px;
+    background:transparent;color:var(--sub);font-size:12.5px;cursor:pointer;transition:.15s;
+  }
+  nav button:hover{color:var(--text);background:#16181e}
+  nav button.on{color:#6cc4e6;background:#15242c;border-color:#243d49}
+  nav button.gold.on{color:var(--gold);background:#241f16;border-color:#463a24}
+  .aside-foot{margin-top:auto;padding:8px;font-size:10px;color:var(--dim);font-family:ui-monospace,Consolas,monospace}
+  /* 右侧内容 */
+  main{flex:1;min-width:0;height:100vh;overflow-y:auto;padding:26px 30px 50px}
+  .panel{display:none;max-width:680px}
+  .panel.on{display:block}
+  h2{font-size:16px;font-weight:700;display:flex;align-items:center;gap:8px;margin-bottom:4px}
+  h2 .dot{width:8px;height:8px;border-radius:50%;background:var(--ac);box-shadow:0 0 9px var(--ac)}
+  h2.gold .dot{background:var(--gold);box-shadow:0 0 9px var(--gold)}
+  h2.green .dot{background:var(--green);box-shadow:0 0 9px var(--green)}
+  .desc{font-size:11.5px;color:var(--sub);margin-bottom:14px}
+  /* 行与开关 */
+  .row{
+    display:flex;align-items:center;gap:12px;padding:10px 12px;border:1px solid var(--line);
+    border-radius:12px;background:var(--card);margin-bottom:8px;
+  }
+  .row:last-child{margin-bottom:0}
+  .fav{
+    width:30px;height:30px;flex:none;border-radius:8px;display:flex;align-items:center;justify-content:center;
+    font-size:12px;font-weight:800;overflow:hidden;border:1px solid;
+  }
+  .fav img{width:18px;height:18px;display:block}
+  .row .body{flex:1;min-width:0}
+  .row .name{font-size:13px;font-weight:600;color:#f2efe9;line-height:1.35}
+  .row .sub{font-size:11px;color:var(--sub);line-height:1.4}
+  .sw{position:relative;width:40px;height:22px;flex:none}
+  .sw input{opacity:0;width:0;height:0;position:absolute}
+  .sw span{position:absolute;inset:0;border-radius:22px;background:#2b2f38;cursor:pointer;transition:.18s;border:1px solid #3a3f4a}
+  .sw span::after{content:"";position:absolute;left:3px;top:3px;width:14px;height:14px;border-radius:50%;background:#8b8a86;transition:.18s}
+  .sw input:checked + span{background:#1f3a2a;border-color:#37704b}
+  .sw input:checked + span::after{transform:translateX(18px);background:var(--green)}
+  /* 分段按钮 */
+  .seg{display:flex;gap:8px;flex-wrap:wrap}
+  .seg button{
+    padding:8px 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);
+    color:var(--sub);font-size:12.5px;cursor:pointer;transition:.15s;
+  }
+  .seg button:hover{color:#cfd4dc;border-color:#3d4452}
+  .seg button.on{border-color:var(--ac);color:#6cc4e6;background:#15242c}
+  select{
+    width:100%;padding:9px 10px;border-radius:10px;border:1px solid var(--line);
+    background:#0f1216;color:var(--text);font-size:12.5px;outline:none;cursor:pointer;
+  }
+  select:focus{border-color:var(--ac)}
+  input[type=text],input[type=password]{
+    width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--line);
+    background:#0f1216;color:var(--text);font-size:12px;outline:none;
+  }
+  input[type=text]:focus,input[type=password]:focus,textarea:focus{border-color:var(--ac)}
+  textarea{
+    width:100%;min-height:62px;resize:vertical;padding:8px 10px;border-radius:9px;
+    border:1px solid var(--line);background:#0f1216;color:var(--text);
+    font:11.5px/1.55 ui-monospace,Consolas,monospace;outline:none;
+  }
+  .field{display:flex;flex-direction:column;gap:5px;margin:10px 0}
+  .field:first-child{margin-top:0}
+  .field > label{font-size:11.5px;color:var(--sub)}
+  .chips{display:flex;flex-wrap:wrap;gap:6px;margin-top:2px}
+  .chip{
+    padding:5px 10px;border-radius:8px;border:1px solid var(--line);
+    background:#12151b;color:var(--sub);font-size:11px;cursor:pointer;transition:.15s;
+  }
+  .chip:hover{color:#6cc4e6;border-color:#3d4452}
+  /* 拖拽排序 */
+  .order-item{
+    display:flex;align-items:center;gap:10px;padding:9px 12px;border:1px solid var(--line);
+    border-radius:11px;background:var(--card);margin-bottom:6px;cursor:grab;transition:.12s;
+  }
+  .order-item:active{cursor:grabbing}
+  .order-item.drag{opacity:.4;border-style:dashed}
+  .order-item.over{border-color:var(--gold);box-shadow:0 0 0 1px var(--gold) inset}
+  .order-item .pos{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:var(--dim);width:18px;flex:none}
+  .order-item .nm{flex:1;min-width:0;font-size:12.5px;color:#f2efe9}
+  .order-item .nm small{display:block;font-size:10px;color:var(--dim);font-weight:400}
+  .order-item .grip{color:var(--dim);font-size:13px;letter-spacing:-2px}
+  /* 说明块 */
+  ul.steps{margin:6px 0 0 18px;font-size:12px;color:var(--sub);line-height:1.9}
+  ul.steps b{color:var(--text);font-weight:600}
+  a{color:#6cc4e6;text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{font-family:ui-monospace,Consolas,monospace;font-size:11px;color:#8fd0ea;background:#0f1216;border:1px solid var(--line);border-radius:6px;padding:1px 6px;word-break:break-all}
+  .tip{margin-top:12px;padding:9px 12px;border:1px dashed var(--line);border-radius:10px;font-size:11px;color:var(--dim);line-height:1.7}
+  .tip b{color:var(--green)}
+  .kv{display:flex;gap:10px;font-size:12px;color:var(--sub);margin-top:6px}
+  .kv b{color:var(--text);font-weight:600;font-family:ui-monospace,Consolas,monospace}
+  /* 自动保存提示 */
+  #toast{
+    position:fixed;right:20px;bottom:18px;padding:7px 14px;border-radius:18px;
+    background:#1e2a20;border:1px solid #2f4a34;color:var(--green);font-size:11.5px;
+    opacity:0;transform:translateY(6px);transition:.2s;pointer-events:none;
+  }
+  #toast.show{opacity:1;transform:translateY(0)}
+</style>
+</head>
+<body>
+<aside>
+  <div class="brand">Poe Toolkit<small>流放之路工具箱</small></div>
+  <nav id="nav">
+    <button type="button" data-tab="sites" class="gold on">网站汉化</button>
+    <button type="button" data-tab="display">显示与语言</button>
+    <button type="button" data-tab="translate">翻译服务</button>
+    <button type="button" data-tab="market">市集工具</button>
+    <button type="button" data-tab="adblock" class="green">广告屏蔽</button>
+    <button type="button" data-tab="about">关于与更新</button>
+  </nav>
+  <div class="aside-foot" id="ver">v-</div>
+</aside>
+
+<main>
+  <!-- 网站汉化 -->
+  <section class="panel on" id="tab-sites">
+    <h2 class="gold"><span class="dot"></span>网站汉化</h2>
+    <div class="desc">选择哪些站点启用正文与物品名汉化；关闭后该站不做任何改写。首次安装全部开启。</div>
+    <div id="sites"></div>
+    <div class="tip">市集（trade）汉化由市集工具模块承担，不受此处开关影响；本页控制攻略 / 数据 / 维基站的正文汉化。</div>
+  </section>
+
+  <!-- 显示与语言 -->
+  <section class="panel" id="tab-display">
+    <h2><span class="dot"></span>显示与语言</h2>
+    <div class="desc">首次安装默认繁體中文；术语与正文一同切换，选 English 显示原版网页。改动即时生效（刷新网页后应用）。</div>
+    <div class="row" style="flex-direction:column;align-items:stretch;gap:10px">
+      <div class="name">译文语言</div>
+      <div class="seg" id="termsSeg">
+        <button type="button" data-terms="sc">简体中文</button>
+        <button type="button" data-terms="tc">繁體中文</button>
+        <button type="button" data-terms="en">English</button>
+      </div>
+      <div class="sub">技能 / 物品 / 词缀等专业词汇与正文长句都按此显示；选 English 时整页显示英文原版（不翻译）。</div>
+    </div>
+    <div class="row" style="flex-direction:column;align-items:stretch;gap:10px;margin-top:10px">
+      <div class="name">正文翻译</div>
+      <div class="sub">正文长句由所选翻译服务处理，输出语言与上方档位一致；切到 English 时显示原版网页。</div>
+    </div>
+    <div class="row" style="flex-direction:column;align-items:stretch;gap:8px;margin-top:10px">
+      <div class="name">翻译范围（poe.ninja）</div>
+      <label class="row" style="margin:0;background:#12151b">
+        <div class="body"><div class="name" style="font-size:12.5px">Builds 构筑页</div><div class="sub">/poe1/builds、/poe2/builds</div></div>
+        <label class="sw"><input type="checkbox" id="mod-builds"><span></span></label>
+      </label>
+      <label class="row" style="margin:0;background:#12151b">
+        <div class="body"><div class="name" style="font-size:12.5px">Economy 经济页</div><div class="sub">/poe1/economy、/poe2/economy</div></div>
+        <label class="sw"><input type="checkbox" id="mod-economy"><span></span></label>
+      </label>
+    </div>
+    <div class="tip">词典覆盖物品 / 技能 / 词缀，长句由翻译服务兜底；在线服务受网络与限流影响。</div>
+  </section>
+
+  <!-- 翻译服务 -->
+  <section class="panel" id="tab-translate">
+    <h2><span class="dot"></span>翻译服务</h2>
+    <div class="desc">正文长句使用的机翻引擎。术语与词表命中项始终本地处理，只有未命中的长句才会发送到所选服务。</div>
+    <div class="row" style="flex-direction:column;align-items:stretch;gap:10px">
+      <div class="name">翻译引擎</div>
+      <select id="mtProvider">
+        <option value="microsoft">Microsoft 翻译（免费 · 默认）</option>
+        <option value="google">Google 翻译（免费）</option>
+        <option value="tencent">腾讯翻译君（免费）</option>
+        <option value="yandex">Yandex（免费）</option>
+        <option value="volcengine">火山翻译（免费）</option>
+        <option value="mymemory">MyMemory（免费）</option>
+        <option value="deepl">DeepL（API Key）</option>
+        <option value="ai">OpenAI 兼容 / AI（DeepSeek、智谱、豆包、Gemini…）</option>
+        <option value="anthropic">Anthropic 兼容（Claude）</option>
+        <option value="custom">自定义 HTTP 请求</option>
+      </select>
+      <div class="sub">在线服务只接收词表未命中的长句；调用失败会自动回退 Microsoft。</div>
+    </div>
+    <div id="mtCfg"></div>
+    <div class="tip" id="mtTip">自定义请求支持任意 HTTP 翻译接口：地址或请求体中可用 <code>{{text}}</code>（原文）、<code>{{textJson}}</code>（JSON 转义原文）、<code>{{target}}</code>（zh-Hans / zh-Hant）；响应路径填写如 <code>data.translations.0.text</code>。本地离线模型未内置，可通过自定义请求连接本地服务。</div>
+  </section>
+
+  <!-- 市集工具 -->
+  <section class="panel" id="tab-market">
+    <h2><span class="dot"></span>市集工具</h2>
+    <div class="desc">作用于国际服 / 台服 / 国服官方交易页。</div>
+    <div class="row">
+      <div class="body">
+        <div class="name">词缀分档数值高亮</div>
+        <div class="sub">绿 = 接近顶档，黄 = 达标（默认开启）</div>
+      </div>
+      <label class="sw"><input type="checkbox" id="cz-highlight-toggle"><span></span></label>
+    </div>
+    <div class="tip">界面语言自动检测：国际服 / 台服 → 繁中，国服 → 简中。市集的完整设置面板可在市集页面点击插件悬浮球打开。</div>
+  </section>
+
+  <!-- 广告屏蔽 -->
+  <section class="panel" id="tab-adblock">
+    <h2 class="green"><span class="dot"></span>广告屏蔽推荐（可选，非必装）</h2>
+    <div class="desc">Poe Toolkit 不内置广告屏蔽。攻略站广告较多，建议另装一款拦截扩展（不装不影响翻译功能）。</div>
+    <div class="row">
+      <span class="fav" style="color:#c98a8a;background:#2a1d1d;border-color:#5a3a3a">C</span>
+      <div class="body">
+        <div class="name">Chrome / Edge：uBlock Origin Lite</div>
+        <div class="sub">
+          <a href="https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh" target="_blank" rel="noopener">Chrome 商店</a>
+          ·
+          <a href="https://microsoftedge.microsoft.com/addons/detail/ublock-origin-lite/cimighlppcgcoapaliogpjjdehbnofhn" target="_blank" rel="noopener">Edge 加载项</a>
+        </div>
+      </div>
+    </div>
+    <div class="row">
+      <span class="fav" style="color:#d9a35f;background:#2a2318;border-color:#5c4a2c">F</span>
+      <div class="body">
+        <div class="name">Firefox：完整版 uBlock Origin</div>
+        <div class="sub"><a href="https://addons.mozilla.org/firefox/addon/ublock-origin/" target="_blank" rel="noopener">Firefox 附加组件</a></div>
+      </div>
+    </div>
+    <ul class="steps">
+      <li>安装后进入扩展设置，把<b>站点权限</b>设为「<b>在所有网站上</b>」</li>
+      <li>过滤模式保持 <b>Optimal</b></li>
+      <li>可选：订阅中文规则 <code>https://raw.githubusercontent.com/TG-Twilight/AWAvenue-Ads-Rule/main/Filters/AWAvenue-Ads-Rule-Adblock.txt</code>，导入后<b>勾选启用</b></li>
+      <li>验证：<a href="https://adblocktest.com/" target="_blank" rel="noopener">adblocktest.com</a> 能看到拦截数量即正常</li>
+    </ul>
+    <div class="tip">不要同时安装两个拦截器（如 uBO + AdGuard），可能触发反拦截墙。页面排版异常时，把该站点的拦截滑块拉到最左即可恢复。</div>
+  </section>
+
+  <!-- 关于 -->
+  <section class="panel" id="tab-about">
+    <h2><span class="dot"></span>关于与更新</h2>
+    <div class="kv"><span>插件版本</span><b id="ver2">-</b></div>
+    <div class="kv"><span>词表版本</span><b id="termv">-</b></div>
+    <div class="kv"><span>词表条目</span><b id="termn">-</b></div>
+    <div class="kv"><span>词表构建</span><b id="termd">-</b></div>
+    <div class="kv"><span>汉化站点</span><b id="siteCount">-</b></div>
+    <ul class="steps">
+      <li>本扩展为<b>本地加载安装，不会自动更新</b>：替换文件后在 <code>chrome://extensions</code> 点刷新图标，再刷新网页</li>
+      <li>词表升级会自动重建译文缓存，无需手动清理</li>
+      <li>问题反馈请附：浏览器版本、目标网址、控制台 <code>[Poe Toolkit]</code> 日志</li>
+    </ul>
+    <div class="tip">致谢：PoeXD（市集汉化框架）、易翻 translation-core（模板匹配引擎）、涂涂游戏·流放市集助手（词缀高亮）、OpenCC（简繁字表）。词表数据抓取自 poedb.tw / 流放之路编年史，<b>仅供学习研究，版权归原站点</b>。</div>
+  </section>
+</main>
+
+<div id="toast">已自动保存</div>
+
+<script src="/sites-data.js"></script>
+<script src="/options.js"></script>
+</body>
+</html>

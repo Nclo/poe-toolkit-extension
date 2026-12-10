@@ -1,0 +1,210 @@
+{
+  "manifest_version": 3,
+  "name": "__MSG_extName__",
+  "description": "__MSG_extDescription__",
+  "version": "0.1.0",
+  "icons": {
+    "16": "icon/16.png",
+    "32": "icon/32.png",
+    "48": "icon/48.png",
+    "96": "icon/96.png",
+    "128": "icon/128.png"
+  },
+  "default_locale": "en",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "scripting"
+  ],
+  "host_permissions": [
+    "https://*/*",
+    "http://localhost/*",
+    "http://127.0.0.1/*",
+    "https://*.pathofexile.com/*",
+    "https://*.pathofexile.tw/*",
+    "https://poe.game.qq.com/*",
+    "https://webtw.poecdn.com/*",
+    "https://poecdn.game.qq.com/*",
+    "https://poe.ninja/*",
+    "https://*.poe.ninja/*",
+    "https://mobalytics.gg/*",
+    "https://*.mobalytics.gg/*",
+    "https://maxroll.gg/*",
+    "https://*.maxroll.gg/*",
+    "https://craftofexile.com/*",
+    "https://www.craftofexile.com/*",
+    "https://beta.craftofexile.com/*",
+    "https://filterblade.xyz/*",
+    "https://www.filterblade.xyz/*",
+    "https://poewiki.net/*",
+    "https://www.poewiki.net/*",
+    "https://poe2wiki.net/*",
+    "https://www.poe2wiki.net/*",
+    "https://translate.googleapis.com/*",
+    "https://edge.microsoft.com/*",
+    "https://api-edge.cognitive.microsofttranslator.com/*",
+    "https://transmart.qq.com/*",
+    "https://translate.yandex.net/*",
+    "https://api.mymemory.translated.net/*"
+  ],
+  "optional_host_permissions": [
+    "https://pobb.in/*",
+    "https://pastebin.com/*"
+  ],
+  "web_accessible_resources": [
+    {
+      "resources": [
+        "interceptor.js",
+        "content-scripts/s2t.json",
+        "json/poe1/mods-tiers.json",
+        "json/poe1/locales/*/stats.json",
+        "json/poe1/locales/*/items.json",
+        "json/poe1/locales/*/trade-filters.json",
+        "json/poe1/locales/*/trade-stats.json",
+        "json/poe1/locales/*/trade-static.json",
+        "json/poe1/locales/*/trade-items.json",
+        "json/poe1/locales/*/mod-lines.json",
+        "json/poe1/locales/*/stat-text-items.json",
+        "json/poe1/stat-aliases.json",
+        "json/poe1/locales/*/result-labels.json",
+        "json/poe1/mercenary.json",
+        "json/poe1/locales/*/mercenary.json",
+        "json/poe2/mods-tiers.json",
+        "json/poe2/locales/*/stats.json",
+        "json/poe2/locales/*/items.json",
+        "json/poe2/locales/*/trade-filters.json",
+        "json/poe2/locales/*/trade-stats.json",
+        "json/poe2/locales/*/trade-static.json",
+        "json/poe2/locales/*/trade-items.json",
+        "json/poe2/locales/*/mod-lines.json",
+        "json/poe2/locales/*/stat-text-items.json",
+        "json/poe2/stat-aliases.json",
+        "json/poe2/locales/*/result-labels.json",
+        "json/locales/*/trade-ui.json"
+      ],
+      "matches": [
+        "*://*.pathofexile.com/*",
+        "*://*.pathofexile.tw/*",
+        "*://poe.game.qq.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "content-scripts/content.css"
+      ],
+      "use_dynamic_url": true,
+      "matches": [
+        "*://*.pathofexile.com/*",
+        "*://*.pathofexile.tw/*",
+        "*://poe.game.qq.com/*"
+      ]
+    },
+    {
+      "resources": [
+        "guide-translate/dict/lang-sc.json",
+        "guide-translate/dict/lang-tc.json",
+        "guide-translate/dict-src/poe-terms.json"
+      ],
+      "matches": [
+        "*://mobalytics.gg/*",
+        "*://*.mobalytics.gg/*",
+        "*://maxroll.gg/*",
+        "*://*.maxroll.gg/*",
+        "*://poe.ninja/*",
+        "*://*.poe.ninja/*",
+        "*://craftofexile.com/*",
+        "*://*.craftofexile.com/*",
+        "*://filterblade.xyz/*",
+        "*://*.filterblade.xyz/*",
+        "*://poewiki.net/*",
+        "*://*.poewiki.net/*",
+        "*://poe2wiki.net/*",
+        "*://*.poe2wiki.net/*"
+      ]
+    }
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
+  "action": {
+    "default_title": "Poe Toolkit · 流放之路工具箱",
+    "default_popup": "popup.html"
+  },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.pathofexile.com/trade*",
+        "*://*.pathofexile.tw/trade*",
+        "*://poe.game.qq.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/content.js",
+        "lib/filter-highlight.js",
+        "data/mod-highlight-rules.js",
+        "lib/mod-number-highlight.js",
+        "content-scripts/highlight-render.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://pathofexile.com/trade*",
+        "*://www.pathofexile.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/market-translation-main.js"
+      ],
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://pathofexile.com/trade*",
+        "*://www.pathofexile.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/market-translation.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.pathofexile.com/trade*",
+        "*://*.pathofexile.tw/trade*",
+        "*://poe.game.qq.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content/filter-match-main.js"
+      ],
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://mobalytics.gg/*",
+        "*://*.mobalytics.gg/*",
+        "*://maxroll.gg/*",
+        "*://*.maxroll.gg/*",
+        "*://poe.ninja/*",
+        "*://*.poe.ninja/*",
+        "*://craftofexile.com/*",
+        "*://*.craftofexile.com/*",
+        "*://filterblade.xyz/*",
+        "*://*.filterblade.xyz/*",
+        "*://poewiki.net/*",
+        "*://*.poewiki.net/*",
+        "*://poe2wiki.net/*",
+        "*://*.poe2wiki.net/*"
+      ],
+      "run_at": "document_idle",
+      "js": [
+        "guide-translate/core.js",
+        "guide-translate/content.js"
+      ]
+    }
+  ]
+}

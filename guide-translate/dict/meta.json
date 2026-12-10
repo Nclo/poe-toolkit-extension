@@ -1,0 +1,13 @@
+{
+  "v": "2026-12-10c",
+  "builtAt": "2026-12-10T07:35:47.000Z",
+  "counts": {
+    "sc": 62787,
+    "tc": 62787
+  },
+  "sources": [
+    "ninja-local lang-sc/tc",
+    "poe-terms.json 2026-12-10c（sc 简繁校正 + UI 品牌）"
+  ],
+  "note": "仅供学习研究，版权归原站点（poedb.tw / 流放之路编年史 / poe.ninja）"
+}

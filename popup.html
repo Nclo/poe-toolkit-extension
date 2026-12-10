@@ -1,0 +1,72 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>Poe Toolkit · 流放之路工具箱</title>
+<style>
+  :root{
+    --bg:#14161c; --panel:#191c23; --line:#262b35; --text:#e9eaf0; --dim:#9aa0ad; --sub:#7c828f;
+    --accent:#4fc3d4; --gold:#d9a35f;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0;background:var(--bg);color:var(--text);
+    font:12px/1.35 "Microsoft YaHei","PingFang SC",system-ui,sans-serif;}
+  body{width:380px;position:relative;padding-bottom:42px}
+  .pn-head{display:flex;align-items:baseline;gap:8px;padding:12px 14px 6px}
+  .pn-logo{font-size:15px;font-weight:700;color:var(--gold)}
+  .pn-sub{font-size:11px;color:var(--sub)}
+  .pn-lang{display:flex;gap:6px;padding:2px 14px 10px;border-bottom:1px solid var(--line)}
+  .pn-lang button{flex:1;height:23px;border-radius:7px;border:1px solid var(--line);background:#1b1e25;color:var(--dim);font-size:11px;cursor:pointer}
+  .pn-lang button.on{border-color:var(--accent);color:var(--accent);background:#15242c}
+  .pn-cols{display:flex;gap:6px;padding:9px 10px 0}
+  .pn-colhead{flex:1;display:flex;align-items:center;gap:5px;font-size:10.5px;color:var(--sub);padding:0 4px 4px}
+  .pn-dot{width:5px;height:5px;border-radius:50%}
+  .p1 .pn-dot{background:#c96b4a}
+  .p2 .pn-dot{background:#4f9dc9}
+  .pn-rows{padding:0 10px}
+  .pn-row{display:flex;gap:6px;border-bottom:1px solid rgba(38,43,53,.55);padding:1px 0}
+  .pn-row:last-child{border-bottom:none}
+  .pn-cell{flex:1;min-width:0;padding:4px 6px;border-radius:8px;cursor:pointer;border:1px solid transparent;text-decoration:none;color:inherit;display:block}
+  .pn-cell:hover{background:var(--panel);border-color:var(--line)}
+  .pn-l1{display:flex;align-items:baseline;gap:5px;white-space:nowrap;overflow:hidden}
+  .pn-d{font-size:12px;font-weight:700;color:var(--text);flex:0 0 auto}
+  .pn-n{font-size:10px;color:var(--sub);overflow:hidden;text-overflow:ellipsis}
+  .pn-h{font-size:10px;color:#3f8f9b;margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;letter-spacing:.1px}
+  .pn-cell:hover .pn-h{color:var(--accent)}
+  .pn-gear{position:fixed;right:10px;bottom:8px;height:30px;padding:0 13px;border-radius:15px;
+    border:1px solid var(--line);background:#1b1e25;color:var(--dim);font-size:12.5px;cursor:pointer;
+    display:flex;align-items:center;justify-content:center;gap:5px;
+    transition:color .15s,border-color .15s,background .15s}
+  .pn-gear svg{width:15px;height:15px;display:block;transition:transform .25s}
+  .pn-gear:hover{color:var(--gold);border-color:var(--gold);background:#221d14}
+  .pn-gear:hover svg{transform:rotate(45deg)}
+</style>
+</head>
+<body>
+  <div class="pn-head">
+    <span class="pn-logo">Poe Toolkit</span>
+    <span class="pn-sub">流放之路工具箱</span>
+  </div>
+
+  <div class="pn-lang" id="pn-lang">
+    <button type="button" data-mode="sc">简体</button>
+    <button type="button" data-mode="tc">繁體</button>
+    <button type="button" data-mode="en">English</button>
+  </div>
+
+  <div class="pn-cols">
+    <div class="pn-colhead p1"><span class="pn-dot"></span>PoE 1</div>
+    <div class="pn-colhead p2"><span class="pn-dot"></span>PoE 2</div>
+  </div>
+
+  <div class="pn-rows" id="pn-rows"></div>
+
+  <button class="pn-gear" id="pn-gear" type="button" title="详细设置">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
+    <span>设置</span>
+  </button>
+
+  <script src="/sites-data.js"></script>
+  <script src="/popup-nav.js"></script>
+</body>
+</html>
