@@ -245,27 +245,86 @@ var background=(function(){var e=(e,t)=>()=>(t||(e((t={exports:{}}).exports,t,t.
     return out;
   }
 
+  // 微软接口原生支持一次提交字符串数组 → 一批文本只发一次 HTTP
+  async function msMany(texts, target) {
+    var to = wantHant(target) ? 'zh-Hant' : 'zh-Hans';
+    var u = 'https://edge.microsoft.com/translate/translatetext?from=en&to=' + to + '&isEnterpriseClient=false';
+    var r = await fetch(u, {
+      method: 'POST',
+      cache: 'no-store',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(texts)
+    });
+    if (!r.ok) throw new Error('ms-http-' + r.status);
+    var j = await r.json();
+    if (!Array.isArray(j) || j.length !== texts.length) throw new Error('ms-batch-shape');
+    return j.map(function (x) {
+      var t = x && x.translations && x.translations[0];
+      return (t && t.text) || '';
+    });
+  }
+
+  // 上限并发执行（保持返回顺序；单条失败只影响自己）
+  async function mapLimit(items, limit, fn) {
+    var out = new Array(items.length);
+    var i = 0;
+    async function worker() {
+      while (i < items.length) {
+        var k = i++;
+        try { out[k] = await fn(items[k]); } catch (_) { out[k] = ''; }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+    return out;
+  }
+
+  // 按服务商分发单条翻译
+  async function dispatch(text, target, provider, c) {
+    switch (provider) {
+      case 'microsoft': return await ms(text, target);
+      case 'google': return await gtx(text, target);
+      case 'tencent': return await tencent(text, target);
+      case 'yandex': return await yandex(text);
+      case 'volcengine': return await volcengine(text, target);
+      case 'mymemory': return await mymemory(text, target);
+      case 'deepl': return await deepl(text, target, c);
+      case 'ai': return await ai(text, target, c);
+      case 'anthropic': return await anthropic(text, target, c);
+      case 'custom': return await custom(text, target, c);
+      default: throw new Error('unknown-provider');
+    }
+  }
+
+  // 批量翻译：微软走单次数组请求，其他服务在该批内并发逐条（省掉页面↔后台多次往返）
+  async function translateMany(texts, target, provider, c) {
+    if (provider === 'microsoft') {
+      try {
+        return await msMany(texts, target);
+      } catch (e) {
+        if (texts.length === 1) throw e;
+      }
+    }
+    return await mapLimit(texts, 4, async function (t) {
+      return await dispatch(t, target, provider, c);
+    });
+  }
+
   chrome.runtime.onMessage.addListener(function (msg, sender, sendResponse) {
     if (!msg || msg.__poewa !== 'mtapi') return;
-    var text = String(msg.text || '').slice(0, 4000);
     var target = msg.target || 'zh-Hans';
+    var batch = Array.isArray(msg.texts);
     (async function () {
       try {
-        var out = '';
         var c = await getCfg();
-        switch (msg.provider) {
-          case 'microsoft': out = await ms(text, target); break;
-          case 'google': out = await gtx(text, target); break;
-          case 'tencent': out = await tencent(text, target); break;
-          case 'yandex': out = await yandex(text); break;
-          case 'volcengine': out = await volcengine(text, target); break;
-          case 'mymemory': out = await mymemory(text, target); break;
-          case 'deepl': out = await deepl(text, target, c); break;
-          case 'ai': out = await ai(text, target, c); break;
-          case 'anthropic': out = await anthropic(text, target, c); break;
-          case 'custom': out = await custom(text, target, c); break;
-          default: throw new Error('unknown-provider');
+        if (batch) {
+          var texts = msg.texts.map(function (t) { return String(t == null ? '' : t).slice(0, 4000); });
+          var outs = await translateMany(texts, target, msg.provider, c);
+          if (!outs.join('')) throw new Error('empty-result');
+          sendResponse({ ok: true, texts: outs });
+          return;
         }
+        var text = String(msg.text || '').slice(0, 4000);
+        var out = await dispatch(text, target, msg.provider, c);
         if (!out) throw new Error('empty-result');
         sendResponse({ ok: true, text: out });
       } catch (e) {

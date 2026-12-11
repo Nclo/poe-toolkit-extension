@@ -15,7 +15,7 @@
   if (window.__poewaGuide) return;
   window.__poewaGuide = true;
 
-  const BUILD = '2026-12-10l';
+  const BUILD = '2026-12-11f';
   const HOST = location.hostname;
   const IS_MOB = /(^|\.)mobalytics\.gg$/i.test(HOST);
   const IS_MAX = /(^|\.)maxroll\.gg$/i.test(HOST);
@@ -33,20 +33,10 @@
   const TERMV_KEY = 'poewa_termv';
   const MAX_UNIT = 3000;
 
-  // BUILD 变化时清理旧译文缓存（避免旧版占位符残留等问题继续命中）
-  try {
-    const BK = 'poewa_build';
-    if (localStorage.getItem(BK) !== BUILD) {
-      const dels = [];
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        if (k && k.indexOf(CACHE_PREFIX) === 0 && k.indexOf(':zh') > 0) dels.push(k);
-      }
-      dels.forEach((k) => localStorage.removeItem(k));
-      localStorage.setItem(BK, BUILD);
-      if (dels.length) log('译文缓存已清理', dels.length);
-    }
-  } catch (_) {}
+  // 译文缓存「格式」版本：只有格式变化才清缓存。
+  // BUILD 变化不再清空 —— 否则每次更新插件都会把全站译文丢掉，翻页/刷新又要重新机翻。
+  const CACHE_VER = 'c1';
+  const PCACHE_PREFIX = 'poewaCache:';   // chrome.storage.local 持久层前缀（localStorage 不可靠时兜底）
 
   // 跳过区域：脚本/样式/代码/输入/编辑器/自绘 UI
   const SKIP_SEL = [
@@ -75,7 +65,7 @@
   let termMap = null;         // en(小写) -> {en, sc, tc}
   let termMaxWords = 6;
   let busy = false;
-  let pending = false;
+  const extraRoots = new Set();   // 增量待翻译的根节点（新增子树），替代整页重扫
   let mtFailLogged = false;
   let mtFailLogged2 = false;
   let observer = null;
@@ -172,18 +162,12 @@
       termMap[String(t.en || k).trim().toLowerCase()] = t;
     }
     termMaxWords = j.maxWords || 6;
-    // 词表版本变化 → 清旧译文缓存
+    // 词表版本变化 → 清旧译文缓存（localStorage + 持久层）
     try {
       const v = j.v || '0';
       if (localStorage.getItem(TERMV_KEY) !== v) {
-        const del = [];
-        for (let i = 0; i < localStorage.length; i++) {
-          const k = localStorage.key(i);
-          if (k && k.indexOf(CACHE_PREFIX) === 0) del.push(k);
-        }
-        del.forEach((k) => localStorage.removeItem(k));
-        localStorage.setItem(TERMV_KEY, v);
-        log('terms cache purge', del.length);
+        purgeCacheAll('术语版本变化');
+        try { localStorage.setItem(TERMV_KEY, v); } catch (_) {}
       }
     } catch (_) {}
     log('terms loaded', Object.keys(termMap).length);
@@ -215,6 +199,101 @@
     const rec = mt ? { o: out, b: mt.body, l: mt.list } : { o: out };
     cache.set(t, rec);
     try { localStorage.setItem(cacheKey(t), JSON.stringify(rec)); } catch (_) {}
+    // 再异步写一份到扩展存储：poe.ninja 等站点上 localStorage 可能因配额写入失败，
+    // 那样翻页/刷新回来会把整页重新机翻（用户感知为「翻回去又重译」）
+    persistPut(PCACHE_PREFIX + cacheKey(t), Object.assign({ t: t }, rec));
+  }
+
+  // ---------------- 译文缓存持久层（chrome.storage.local，异步批量） ----------------
+  const persistQueue = Object.create(null);
+  let persistTimer = null;
+  let cacheInit = null;
+
+  function extGet(key) {
+    return new Promise((resolve) => {
+      if (!store) return resolve(undefined);
+      try { store.get([key], (r) => resolve(r && r[key])); } catch (_) { resolve(undefined); }
+    });
+  }
+
+  function persistPut(key, rec) {
+    if (!store) return;
+    persistQueue[key] = rec;
+    if (persistTimer) return;
+    persistTimer = setTimeout(() => {
+      persistTimer = null;
+      const batch = Object.assign({}, persistQueue);
+      for (const k in persistQueue) delete persistQueue[k];
+      if (!Object.keys(batch).length) return;
+      try { store.set(batch, () => {}); } catch (_) {}
+    }, 500);
+  }
+
+  // 预加载持久层到内存：翻页/刷新后即使 localStorage 失效也能瞬间命中
+  function loadPersistedCache() {
+    if (cacheInit) return cacheInit;
+    cacheInit = new Promise((resolve) => {
+      if (!store) return resolve(0);
+      let done = false;
+      const finish = (n) => { if (!done) { done = true; resolve(n); } };
+      const timer = setTimeout(() => finish(0), 1500);   // 读太慢就不阻塞首屏
+      try {
+        store.get(null, (all) => {
+          clearTimeout(timer);
+          let n = 0;
+          if (all) {
+            for (const k in all) {
+              if (k.indexOf(PCACHE_PREFIX) !== 0) continue;
+              const rec = all[k];
+              if (!rec || typeof rec !== 'object' || typeof rec.t !== 'string') continue;
+              if (!cache.has(rec.t)) cache.set(rec.t, { o: rec.o, b: rec.b, l: rec.l });
+              n++;
+            }
+          }
+          finish(n);
+        });
+      } catch (_) { clearTimeout(timer); finish(0); }
+    });
+    return cacheInit;
+  }
+
+  // 清空译文缓存（localStorage + 持久层）
+  function purgeCacheAll(reason) {
+    let n = 0;
+    try {
+      const dels = [];
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        if (k && k.indexOf(CACHE_PREFIX) === 0 && k.indexOf(':zh') > 0) dels.push(k);
+      }
+      dels.forEach((k) => localStorage.removeItem(k));
+      n = dels.length;
+      localStorage.setItem('poewa_cachever', CACHE_VER);
+    } catch (_) {}
+    try {
+      if (store) {
+        store.set({ poewa_cachever_ext: CACHE_VER }, () => {});
+        store.get(null, (all) => {
+          const keys = Object.keys(all || {}).filter((k) => k.indexOf(PCACHE_PREFIX) === 0);
+          if (keys.length) store.remove(keys, () => {});
+        });
+      }
+    } catch (_) {}
+    cache.clear();
+    if (reason) log('译文缓存已清理', reason, n);
+  }
+
+  // 缓存初始化：格式版本不符才清空，然后把持久层预载进内存
+  async function initCache() {
+    let vLocal = '';
+    try { vLocal = localStorage.getItem('poewa_cachever') || ''; } catch (_) {}
+    const vExt = String((await extGet('poewa_cachever_ext')) || '');
+    if (vLocal !== CACHE_VER && vExt !== CACHE_VER) purgeCacheAll('格式版本变化');
+    else if (vLocal !== CACHE_VER) {
+      try { localStorage.setItem('poewa_cachever', CACHE_VER); } catch (_) {}
+    }
+    const n = await loadPersistedCache();
+    if (n) log('译文缓存已预载', n);
   }
 
   // ---------------- 术语保护 ----------------
@@ -334,6 +413,51 @@
     }));
   }
 
+  // 批量机翻：一次消息带多段文本，后台一次 HTTP 取回（微软接口原生支持数组）
+  function apiTranslateMany(texts, provider) {
+    return new Promise((resolve, reject) => {
+      try {
+        chrome.runtime.sendMessage({
+          __poewa: 'mtapi',
+          provider: provider || mtProvider,
+          texts: texts,
+          target: LANG_TARGET[termsLang] || 'zh-Hans',
+        }, (r) => {
+          const err = chrome.runtime.lastError;
+          if (err) return reject(new Error(err.message));
+          if (!r) return reject(new Error('no-response'));
+          if (!r.ok) return reject(new Error(r.error || 'api'));
+          resolve(Array.isArray(r.texts) ? r.texts : []);
+        });
+      } catch (e) { reject(e); }
+    });
+  }
+
+  function mtTranslateMany(texts) {
+    mtStat.calls += texts.length;
+    return apiTranslateMany(texts).catch((e) => {
+      if (mtProvider !== 'microsoft') {
+        if (!apiFailLogged) {
+          apiFailLogged = true;
+          log('翻译服务失败，回退 Microsoft：', e && e.message);
+          setBar('翻译服务不可用，已回退 Microsoft');
+        }
+        return apiTranslateMany(texts, 'microsoft');
+      }
+      throw e;
+    }).then((arr) => {
+      for (const v of arr) {
+        if (v && String(v).trim()) mtStat.ok++;
+        else { mtStat.empty++; if (!mtStat.sample) mtStat.sample = textSafe(v); }
+      }
+      return arr;
+    }, (e) => {
+      mtStat.fail += texts.length;
+      if (!mtStat.err) mtStat.err = String((e && e.message) || e);
+      throw e;
+    });
+  }
+
   function withTimeout(p, ms, tag) {
     return new Promise((resolve, reject) => {
       const t = setTimeout(() => reject(new Error('timeout:' + tag)), ms);
@@ -362,7 +486,9 @@
     return !!(dictLookup(text, 'sc') || dictLookup(text, 'tc'));
   }
 
-  async function translateText(text) {
+  // 本地层（缓存 → 词表 → 术语）：同步返回，未命中返回 null 交给批量机翻。
+  // 只做本地判定，不再逐条等待网络，避免每个节点一次请求往返。
+  function translateLocal(text) {
     const cached = cacheGet(text);
     if (cached) { br.cache++; return cached; }
 
@@ -390,33 +516,10 @@
     // CoE 繁体模式：站点本身已是繁体，且繁体语言包需手势下载，不再机翻，保持纯繁体页面
     if (IS_COE && termsLang === 'tc') { br.short++; return { out: null }; }
 
-    // L4：机翻（在线服务，worker 并发 3）
     // Craft of Exile 的 UI 大量为单词标签（Basics/Calculator 等），允许单词机翻
     const singleOk = (IS_COE || IS_FB || IS_WIKI) && /^[A-Za-z][A-Za-z'’\-]{3,}[.!?:]?$/.test(text.trim());
     if (words < 2 && !singleOk) { br.short++; return { out: null }; }
-    br.mt++;
-    const p = protectTerms(text);
-    const body = p.text.slice(0, MAX_UNIT);
-    let out = null;
-    try {
-      out = await withTimeout(mtTranslate(body), 20000, 'mt');
-    } catch (e) {
-      if (!mtFailLogged) {
-        mtFailLogged = true;
-        log('机翻失败', e && e.message);
-        setBar('机翻不可用');
-      }
-    }
-    if (out) {
-      const restored = restoreTerms(out, p.list);
-      if (restored && restored !== text) {
-        const mt = { body: out, list: p.list };
-        cacheSet(text, restored, mt);
-        // body 为含占位符的机翻结果，切换术语语言时可原地回填，无需重新机翻
-        return { out: restored, mt: mt };
-      }
-    }
-    return { out: null };   // L5 原文
+    return null;   // 需机翻
   }
 
   // ---------------- 物品链接直查 ----------------
@@ -505,7 +608,7 @@
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node;
     while ((node = walker.nextNode())) {
-      if (shouldSkip(node)) continue;
+      // 先做便宜的文本判定，closest 放到最后（每节点一次祖先查询，代价最高）
       const txt = node.nodeValue;
       if (!txt) continue;
       const t = txt.trim();
@@ -513,62 +616,174 @@
       if (CN_RE.test(t)) continue;               // 已是中文
       if (!/[A-Za-z]{2}/.test(t)) continue;       // 无英文
       if (origs.has(node)) continue;              // 已处理
+      if (shouldSkip(node)) continue;
       out.push(node);
     }
     return out;
   }
 
+  function writeNode(node, raw, out) {
+    const lead = (raw.match(/^\s*/) || [''])[0];
+    const tail = (raw.match(/\s*$/) || [''])[0];
+    if (!origs.has(node)) origs.set(node, raw);
+    node.nodeValue = lead + out + tail;
+    touched.add(node);
+  }
+
+  // ---------------- 批量机翻 ----------------
+  const MT_BATCH = 40;      // 单次请求最多文本条数
+  const MT_CHARS = 3000;    // 单次请求字符上限
+  const MT_CONC = 8;        // 并发请求数
+
+  // 一批文本 → 译文数组；整批失败时逐条重试，避免一条坏数据拖垮整批
+  async function translateBatch(bodies) {
+    let err = null;
+    try {
+      const arr = await withTimeout(mtTranslateMany(bodies), 25000, 'mt-batch');
+      if (arr.length === bodies.length) return arr;
+      err = new Error('batch-shape');
+    } catch (e) { err = e; }
+    // 整批失败：逐条并发（限 4 路）重试，避免一条坏数据拖垮整批，也避免瞬时压力
+    const out = new Array(bodies.length);
+    let i = 0;
+    async function worker() {
+      while (i < bodies.length) {
+        const k = i++;
+        try {
+          out[k] = await withTimeout(mtTranslate(bodies[k]), 20000, 'mt');
+        } catch (_) { out[k] = ''; }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(4, bodies.length) }, worker));
+    if (!out.some(Boolean) && !mtFailLogged) {
+      mtFailLogged = true;
+      log('机翻失败', err && err.message);
+      setBar('机翻不可用');
+    }
+    return out;
+  }
+
+  // 按「条数 + 字符」双上限组批，批次级并发请求，最后统一回填节点
+  async function runMTJobs(jobs, bodies) {
+    // 1) 二次命中译文缓存（内存/localStorage）→ 不再请求
+    const resolved = new Map();     // 原文 -> { out, mt }
+    const queue = [];
+    for (const t of bodies.keys()) {
+      const c = cacheGet(t);
+      if (c) resolved.set(t, c);
+      else queue.push(t);
+    }
+    // 2) 组批
+    const batches = [];
+    let cur = [], chars = 0;
+    for (const t of queue) {
+      const len = Math.min(t.length, MAX_UNIT) + 8;
+      if (cur.length && (cur.length >= MT_BATCH || chars + len > MT_CHARS)) {
+        batches.push(cur); cur = []; chars = 0;
+      }
+      cur.push(t);
+      chars += len;
+    }
+    if (cur.length) batches.push(cur);
+    // 3) 并发翻译各批
+    async function worker() {
+      while (batches.length) {
+        const batch = batches.shift();
+        const arr = await translateBatch(batch.map((t) => bodies.get(t).text.slice(0, MAX_UNIT)));
+        for (let i = 0; i < batch.length; i++) {
+          const t = batch[i];
+          const raw = arr[i];
+          if (!raw) continue;
+          const p = bodies.get(t);
+          const restored = restoreTerms(raw, p.list);
+          if (!restored || restored === t) continue;
+          const mt = { body: raw, list: p.list };
+          cacheSet(t, restored, mt);   // 下次直接命中缓存，切语言也能原地回填
+          resolved.set(t, { out: restored, mt: mt });
+        }
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(MT_CONC, batches.length) }, worker));
+    // 4) 回填节点
+    let done = 0;
+    for (const j of jobs) {
+      if (!j.node.isConnected || !lang) break;
+      const r = resolved.get(j.t);
+      if (!r || !r.out) continue;
+      let val = r.out;
+      if (r.mt) {
+        mtMeta.set(j.node, r.mt);
+        val = restoreTerms(r.mt.body, r.mt.list, bodyTermCode());   // 正文术语跟随当前语言
+      }
+      writeNode(j.node, j.raw, val);
+      done++;
+    }
+    return done;
+  }
+
   async function runPass(root) {
     if (!lang || bodyOriginal) return;   // EN 档：显示原版，不翻译
-    if (busy) { pending = true; return; }
+    if (busy) {                          // 进行中：把根节点排到本轮之后
+      (Array.isArray(root) ? root : [root || document.body]).forEach((r) => extraRoots.add(r));
+      return;
+    }
     busy = true;
+    const t0 = Date.now();
     try {
       await loadTerms();
       try { await loadDict('sc'); } catch (e) { log('dict sc 失败', e && e.message); }
       loadDict('tc').catch(() => {});   // 后台预加载繁体词表，供即时切换
-      const n = decorateItems();
-      if (n) log('items renamed', n);
+      const dn = decorateItems();
+      if (dn) log('items renamed', dn);
 
-      const nodes = collectUnits(root || document.body);
-      let done = 0, total = nodes.length;
-      const queue = nodes.slice();
-      const CONC = 3;
-
-      async function worker() {
-        while (queue.length) {
-          const node = queue.shift();
-          if (!node.isConnected || !lang) return;
-          const raw = node.nodeValue;
-          const t = raw.trim();
-          if (!t) continue;
-          const lead = raw.match(/^\s*/)[0];
-          const tail = raw.match(/\s*$/)[0];
-          let out = null;
-          try {
-            const r = await translateText(t);
-            out = r && r.out;
-            if (r && r.mt) {
-              mtMeta.set(node, r.mt);
-              out = restoreTerms(r.mt.body, r.mt.list, bodyTermCode());  // 正文术语跟随当前语言
-            }
-            if (r && r.dict) viaDict.add(node);
-          } catch (_) {}
-          if (out && node.isConnected && lang) {
-            if (!origs.has(node)) origs.set(node, raw);
-            node.nodeValue = lead + out + tail;
-            touched.add(node);
-            done++;
-          }
+      // 支持单根节点 / 多个增量根节点；重叠子树按节点去重
+      const nodes = [];
+      const seen = new Set();
+      const roots = Array.isArray(root) ? root : [root || document.body];
+      for (const r of roots) {
+        if (!r) continue;
+        for (const nd of collectUnits(r)) {
+          if (seen.has(nd)) continue;
+          seen.add(nd);
+          nodes.push(nd);
         }
       }
-      await Promise.all(Array.from({ length: CONC }, worker));
-      if (total) log('translated', done, '/', total, 'lang=' + lang);
+      const total = nodes.length;
+      let done = 0;
+      const jobs = [];              // 待机翻节点
+      const bodies = new Map();     // 原文 -> { text(含占位符), list }（相同原文只翻一次）
+      // 阶段一：本地层同步上屏（缓存/词表/术语），立刻可见
+      for (const node of nodes) {
+        if (!node.isConnected || !lang) break;
+        const raw = node.nodeValue;
+        const t = raw.trim();
+        if (!t) continue;
+        let r = null;
+        try { r = translateLocal(t); } catch (_) {}
+        if (!r) {                   // 本地未命中 → 收集，稍后批量机翻
+          bodies.set(t, protectTerms(t));
+          jobs.push({ node: node, raw: raw, t: t });
+          br.mt++;
+          continue;
+        }
+        let out = r.out;
+        if (!out) continue;         // { out:null }：保持原文
+        if (r.mt) {
+          mtMeta.set(node, r.mt);
+          out = restoreTerms(r.mt.body, r.mt.list, bodyTermCode());   // 正文术语跟随当前语言
+        } else if (r.dict) viaDict.add(node);
+        writeNode(node, raw, out);
+        done++;
+      }
+      // 阶段二：去重 + 分批机翻，一次请求翻多条
+      if (jobs.length) done += await runMTJobs(jobs, bodies);
+      if (total) log('translated', done, '/', total, 'lang=' + lang, 'mt=' + jobs.length, (Date.now() - t0) + 'ms');
     } catch (e) {
       log('pass error', e && e.message);
     } finally {
       busy = false;
       log('branch', JSON.stringify(br), 'mt', JSON.stringify(mtStat));
-      if (pending) { pending = false; setTimeout(() => runPass(document.body), 400); }
+      if (extraRoots.size) setTimeout(flushRoots, 0);
       updateBar();
     }
   }
@@ -590,18 +805,33 @@
   }
 
   // ---------------- 观察者 ----------------
+  // 增量：只翻新增子树（虚拟列表滚动/React 局部更新），不再每次全量重扫 body
   function armObserver() {
     if (observer) return;
-    observer = new MutationObserver(() => {
+    observer = new MutationObserver((records) => {
       if (!lang || bodyOriginal) return;
+      for (const r of records) {
+        for (const n of r.addedNodes) {
+          if (!n) continue;
+          if (n.nodeType === 1) extraRoots.add(n);
+          else if (n.nodeType === 3) extraRoots.add(n.parentElement || document.body);
+        }
+      }
+      if (!extraRoots.size) return;
       clearTimeout(debounceTimer);
-      debounceTimer = setTimeout(() => {
-        if (!lang || bodyOriginal) return;
-        if (busy) { pending = true; return; }
-        runPass(document.body);
-      }, 900);
+      debounceTimer = setTimeout(flushRoots, 250);
     });
     observer.observe(document.body, { childList: true, subtree: true });
+  }
+
+  function flushRoots() {
+    if (!lang || bodyOriginal) { extraRoots.clear(); return; }
+    if (!extraRoots.size) return;
+    const roots = [];
+    extraRoots.forEach((n) => { if (n && n.isConnected) roots.push(n); });
+    extraRoots.clear();
+    if (!roots.length) return;
+    runPass(roots);
   }
 
   // ---------------- 悬浮球：术语三语切换（右上角，可拖动记忆位置） ----------------
@@ -765,6 +995,347 @@
     runPass(document.body);
   }
 
+  // ---------------- ninja 筛选栏中文搜索（2026-12-11） ----------------
+  // poe.ninja 构筑页左侧筛选栏按 React state 里的英文 data-filter-key 过滤，
+  // 页面文字虽已汉化，输入中文仍然查不到任何行（过滤不读 DOM 文本）。
+  // 对策：capture 级 input 监听 → 中文反查英文候选 → 原生 value setter 写入触发
+  // React 过滤 → 面板出现可见行即命中 → 显示值还原为中文，下一次击键继续反查。
+  let revIndex = null;              // 中文 -> [英文候选]（revScore 升序）
+  let revBuilding = null;
+  let searchSeq = 0;
+  let searchInput = null;           // 当前被劫持的输入框（供「选中后清理」）
+
+  function revScore(en) {
+    // 越像普通名字（字母数字空格多、符号少）越小，优先尝试
+    return en.replace(/[^a-z0-9 ]/gi, '').length * 2 + en.length;
+  }
+
+  function addRev(map, cn, en) {
+    if (!cn || !en || !CN_RE.test(cn)) return;
+    const k = String(cn).trim().replace(/\s+/g, ' ');
+    const v = String(en).trim();
+    if (!k || !v) return;
+    const arr = map[k] || (map[k] = []);
+    if (!arr.includes(v)) arr.push(v);
+  }
+
+  // 词典反查：给「尚未挂载到面板」的虚拟列表行兜底
+  async function ensureRevIndex() {
+    if (revIndex) return revIndex;
+    if (revBuilding) return revBuilding;
+    revBuilding = (async () => {
+      const map = Object.create(null);
+      try { await loadTerms(); } catch (_) {}
+      if (termMap) {
+        for (const k in termMap) {
+          const t = termMap[k];
+          if (!t) continue;
+          addRev(map, t.sc, t.en || k);
+          addRev(map, t.tc, t.en || k);
+        }
+      }
+      for (const code of ['sc', 'tc']) {
+        let d = null;
+        try { d = await loadDict(code); } catch (_) {}
+        if (!d) continue;
+        for (const en in d) addRev(map, d[en], en);
+      }
+      for (const k in map) {
+        const arr = map[k];
+        if (arr.length > 1) arr.sort((a, b) => revScore(a) - revScore(b));
+        if (arr.length > 8) arr.length = 8;
+      }
+      revIndex = map;
+      log('ninja 反查索引', Object.keys(map).length, '条');
+      return map;
+    })();
+    revBuilding.catch(() => { revBuilding = null; });
+    return revBuilding;
+  }
+
+  function reverseLookup(q) {
+    if (!revIndex || !q) return [];
+    const key = q.trim().replace(/\s+/g, ' ');
+    if (!key) return [];
+    if (revIndex[key]) return revIndex[key].slice(0, 6);
+    const out = [];
+    const seen = new Set();
+    for (const k in revIndex) {           // 前缀补全（打到一半）
+      if (k.length > key.length && k.indexOf(key) === 0) {
+        for (const en of revIndex[k]) if (!seen.has(en)) { seen.add(en); out.push(en); }
+      }
+    }
+    out.sort((a, b) => revScore(a) - revScore(b));
+    return out.slice(0, 6);
+  }
+
+  // 已挂载的筛选行自带英文原文（翻译前记在 origs 里），比词典反查更准：优先使用
+  function domLookup(q) {
+    const key = q.trim();
+    const exact = [];
+    const prefix = [];
+    let n = 0;
+    // 真实 poe.ninja 侧栏行没有 data-filter-key，退化为 list-item / li（限定在侧栏内）
+    let rows = document.querySelectorAll('[data-filter-key]');
+    if (!rows.length) {
+      const pane = document.querySelector(FILTER_PANE_SEL);
+      if (pane) rows = pane.querySelectorAll('[role="listitem"], li');
+    }
+    for (const row of rows) {
+      if (n++ > 600) break;
+      const label = (row.textContent || '').replace(/\s+/g, ' ').trim()
+        .replace(/[\s(（]?\d[\d,.%]*[)）]?$/, '').trim();
+      if (!label || !CN_RE.test(label)) continue;
+      let bucket = label === key ? exact : (label.indexOf(key) === 0 ? prefix : null);
+      if (!bucket) continue;
+      let en = '';
+      const w = document.createTreeWalker(row, NodeFilter.SHOW_TEXT);
+      let nd;
+      while ((nd = w.nextNode())) {
+        const o = origs.get(nd);
+        if (o && /[A-Za-z]/.test(o)) { en = o.trim(); break; }
+      }
+      if (!en) {
+        const k = row.getAttribute('data-filter-key') || '';
+        if (/[A-Za-z]/.test(k)) en = k;
+      }
+      if (en) bucket.push(en);
+    }
+    return exact.concat(prefix);
+  }
+
+  function filterCandidates(q) {
+    const out = [];
+    const seen = new Set();
+    const self = q.trim().toLowerCase();
+    for (const en of domLookup(q).concat(reverseLookup(q))) {
+      const k = en.toLowerCase();
+      if (!k || k === self || seen.has(k)) continue;
+      seen.add(k);
+      out.push(en);
+    }
+    return out.slice(0, 6);
+  }
+
+  function setNativeValue(input, value) {
+    const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc && desc.set) desc.set.call(input, value);
+    else input.value = value;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  const FILTER_PANE_SEL = 'nav, aside, [class*="filter" i], [class*="sidebar" i]';
+
+  function isFilterSearchBox(input) {
+    if (!input || input.tagName !== 'INPUT') return false;
+    const typ = String(input.getAttribute('type') || 'text').toLowerCase();
+    if (typ !== 'text' && typ !== 'search') return false;
+    const label = (input.getAttribute('placeholder') || '') + ' ' + (input.getAttribute('aria-label') || '');
+    if (/search\s*filters?|筛选|篩選/i.test(label)) return true;
+    const pane = input.closest(FILTER_PANE_SEL);
+    return !!(pane && pane.querySelector('[data-filter-key]'));
+  }
+
+  // 真实 poe.ninja 侧栏行是 list-item + check-box（没有 data-filter-key），
+  // 只认 data-filter-key 会把「已过滤出结果」误判成「无结果」，进而把输入框清空 → 表现为点不动。
+  function rowsVisible(scope) {
+    let rows = [];
+    const sel = scope === document
+      ? '[data-filter-key], [role="listitem"]'
+      : '[data-filter-key], [role="listitem"], li';
+    try { rows = scope.querySelectorAll(sel); } catch (_) { return false; }
+    for (const el of rows) {
+      if (el === scope || el === document.body) continue;
+      if (el.offsetParent || el.getClientRects().length) return true;
+    }
+    return false;
+  }
+
+  // 站点（poe.ninja）的过滤读的是行内 DOM 文本，而这段文本已被我们译成中文：
+  // 用英文候选过滤中文文本 → 0 行 → 用户看到「过滤一下就没了 / 点不了」。
+  // 因此在写入或清空搜索框的瞬间把侧栏文本临时切回英文原文，
+  // 让站点按英文过滤出正确结果，渲染完成后再恢复中文显示。
+  function withEnglishRows(pane, fn) {
+    const saved = [];
+    try {
+      if (pane) {
+        const w = document.createTreeWalker(pane, NodeFilter.SHOW_TEXT);
+        let nd;
+        while ((nd = w.nextNode())) {
+          const o = origs.get(nd);
+          if (o && o !== nd.nodeValue) { saved.push([nd, nd.nodeValue]); nd.nodeValue = o; }
+        }
+      }
+    } catch (_) {}
+    try { fn(); } finally {
+      if (saved.length) {
+        setTimeout(() => {
+          for (const s of saved) {
+            try { if (s[0].isConnected) s[0].nodeValue = s[1]; } catch (_) {}
+          }
+        }, 0);
+      }
+    }
+  }
+
+  function hijackSearch(input, typed) {
+    const pane = input.closest(FILTER_PANE_SEL);
+    // 侧栏存在即用它做「是否有结果」的判定范围（不再要求必须有 data-filter-key）
+    const scope = pane || document;
+    const seq = ++searchSeq;
+    input.__poewaSeq = seq;
+    searchInput = input;
+    const cands = filterCandidates(typed);
+    log('中文反查', typed, '→', cands);
+    if (!cands.length) return;
+    const alive = () => seq === searchSeq && input.isConnected && input.__poewaSeq === seq;
+    // 英文只写进 React state：写入后立即把显示值还原成用户输入的中文，
+    // 否则下一次击键会拼到英文候选后面（"Rare Jewel有"）。React 延迟重渲染时再补几次。
+    const showChinese = () => {
+      try { if (alive() && input.value !== typed) input.value = typed; } catch (_) {}
+    };
+    let i = 0;
+    (function next() {
+      if (!alive()) return;
+      if (i >= cands.length) {                 // 全部候选无结果 → 清空 state，面板恢复全量
+        try { withEnglishRows(pane, () => setNativeValue(input, '')); } catch (_) {}
+        input.__poewaState = '';
+        showChinese();
+        return;
+      }
+      const cand = cands[i++];
+      input.__poewaState = cand;               // 记住 React 里当前的英文候选，点击行时用于对齐显示值
+      // 切英文文本 → 写英文候选（站点按英文过滤出正确行）→ 恢复中文显示
+      withEnglishRows(pane, () => setNativeValue(input, cand));
+      showChinese();
+      requestAnimationFrame(() => setTimeout(() => {
+        if (!alive()) return;
+        if (rowsVisible(scope)) {
+          showChinese();
+          setTimeout(showChinese, 120);
+          setTimeout(showChinese, 400);
+        } else {
+          next();
+        }
+      }, 90));
+    })();
+  }
+
+  function armNinjaSearch() {
+    if (!IS_NINJA) return;
+    document.addEventListener('input', (e) => {
+      if (e.isTrusted === false || e.isComposing === true) return;  // 自派发/输入法拼写中不处理
+      const t = e.target;
+      const raw = t && typeof t.value === 'string' ? t.value : '';
+      if (!raw) {
+        // 清空输入框：作废进行中的候选链，避免旧中文值被还原回来；
+        // React state 由站点自己的 onChange 按空值重置
+        if (t && t.__poewaSeq) {
+          t.__poewaSeq = 0;
+          t.__poewaDone = '';
+          t.__poewaState = '';
+          searchSeq++;
+        }
+        return;
+      }
+      if (!CN_RE.test(raw) || !isFilterSearchBox(t)) return;
+      // React 受控输入可能把英文候选写回框里，混在中文前面 → 去掉前导 ASCII 再反查
+      const v = raw.replace(/^[\x20-\x7e]+/, '');
+      if (!v) return;
+      if (v !== raw) { try { t.value = v; } catch (_) {} }
+      // 必须等本次可信 input 事件走完再改值：站点的 onChange 监听在冒泡阶段，
+      // 若在捕获阶段同步还原中文，它读到的就是中文 → 又按中文过滤成零结果
+      setTimeout(() => {
+        try {
+          const cur = String(t.value || '').replace(/^[\x20-\x7e]+/, '');
+          if (!cur || !CN_RE.test(cur) || t.__poewaDone === cur) return;
+          const go = () => {
+            try {
+              if (String(t.value || '').replace(/^[\x20-\x7e]+/, '') !== cur) return;
+              t.__poewaDone = cur;
+              hijackSearch(t, cur);
+            } catch (_) {}
+          };
+          if (revIndex) go();
+          else ensureRevIndex().then(go, () => {});
+        } catch (_) {}
+      }, 0);
+    }, true);
+    // 首次聚焦就预建反查索引（约 0.3s），避免第一次中文搜索时索引还没好
+    document.addEventListener('focusin', (e) => {
+      if (revIndex || revBuilding) return;
+      try { if (isFilterSearchBox(e.target)) ensureRevIndex().catch(() => {}); } catch (_) {}
+    }, true);
+
+    // ---- 选中项收尾（修「搜到选项但点不了/点了没反应」）----
+    // 原因：命中候选后 React state 是英文候选、框里显示的是中文，面板一直处于过滤态；
+    // ① 用户点行时若我们还在延迟改写 value，React 重渲染会换掉目标元素 → click 落空；
+    // ② 站点点击处理若读输入框内容，读到中文就匹配不到该项 → 选择失败；
+    // ③ 选中后不清理，残留中文让 state 与 DOM 长期不一致，刚选的项又被过滤掉看不到。
+    document.addEventListener('pointerdown', (e) => {
+      const row = filterRowOf(e.target);
+      if (!row) return;
+      const input = searchInput;
+      if (!input) return;
+      searchSeq++;                                     // 作废候选链与所有延迟改写，保证点击期间 DOM 稳定
+      input.__poewaSeq = 0;
+      input.__poewaDone = '';
+      // 把显示值同步回 React 里的英文候选（只改 DOM，不派发事件 → 不重渲染、不打断点击），
+      // 让站点任何「读输入框内容」的选择逻辑都拿到英文
+      try {
+        const st = input.__poewaState || '';
+        if (st && input.value !== st) setValueSilent(input, st);
+      } catch (_) {}
+      log('筛选行按下', rowAttr(row), 'state=' + (input.__poewaState || ''));
+    }, true);
+
+    document.addEventListener('click', (e) => {
+      const row = filterRowOf(e.target);
+      if (!row) return;
+      const input = searchInput;
+      if (!input || !input.isConnected) return;
+      log('筛选行点击', rowAttr(row));
+      setTimeout(() => {                               // 放到站点 handler 之后执行
+        try {
+          searchSeq++;
+          input.__poewaSeq = 0;
+          input.__poewaDone = '';
+          if (input.value) {                         // 清 React state → 面板恢复全量，已选项可见
+            const pane2 = input.closest(FILTER_PANE_SEL);
+            withEnglishRows(pane2, () => setNativeValue(input, ''));
+          }
+          if (searchInput === input) searchInput = null;
+        } catch (_) {}
+      }, 0);
+    }, true);
+  }
+
+  function rowAttr(row) {
+    try {
+      return 'key=' + (row.getAttribute('data-filter-key') || '')
+        + ' tag=' + row.tagName
+        + ' href=' + (row.getAttribute('href') || '');
+    } catch (_) { return '?'; }
+  }
+
+  // 筛选行识别：优先 data-filter-key；poe2 构筑页部分行是链接/按钮，退化为「筛选面板内的可点行」
+  function filterRowOf(el) {
+    if (!el || !el.closest) return null;
+    const byKey = el.closest('[data-filter-key]');
+    if (byKey) return byKey;
+    const pane = el.closest(FILTER_PANE_SEL);
+    if (!pane) return null;
+    const row = el.closest('a, button, li, label, [role="listitem"], [role="option"], [role="treeitem"]');
+    return row && pane.contains(row) && row !== pane ? row : null;
+  }
+
+  // 只改 DOM 值、不派发事件（避免触发 React 重渲染打断点击）
+  function setValueSilent(input, value) {
+    const desc = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+    if (desc && desc.set) desc.set.call(input, value);
+    else input.value = value;
+  }
+
   // ---------------- 启动 ----------------
   // 弹窗/悬浮球切换术语语言 / 其他标签页同步
   try {
@@ -821,9 +1392,35 @@
     lang = 'sc';
     if (!IS_COE) { buildBar(); updateBar(); }   // Craft of Exile 使用站点语言选项，不显示悬浮球
     log('机翻服务:', mtProvider);
+    // 先把持久层译文缓存预载进内存：翻页/刷新后直接命中，不再整页重新机翻
+    await initCache().catch(() => {});
+    // 预热术语与词表：与首屏渲染/astro 水合并行，避免首次 runPass 等 5MB 词表解析
+    loadTerms().catch(() => {});
+    loadDict('sc').catch(() => {});
+    loadDict('tc').catch(() => {});
     if (IS_NINJA) {
-      // ninja 是 astro-island 水合页：水合完成前不动 island 内节点
-      setTimeout(() => runPass(document.body), 3500);
+      armNinjaSearch();   // 筛选栏中文搜索：与翻译进度无关，尽早挂上监听
+      // ninja 是 astro-island 水合页：水合完成前不动 island 内节点。
+      // 不再死等 3.5s——load 后等 DOM 连续 600ms 无新增（通常 1~1.5s）就开翻，
+      // 3.5s 再兜底一次（幂等：已译节点与译文缓存会直接跳过）。
+      const kick = () => runPass(document.body);
+      const armQuiet = () => {
+        let qt = null;
+        const ob = new MutationObserver(() => {
+          clearTimeout(qt);
+          qt = setTimeout(done, 500);
+        });
+        const done = () => {
+          try { ob.disconnect(); } catch (_) {}
+          clearTimeout(qt);
+          kick();
+        };
+        ob.observe(document.body, { childList: true, subtree: true });
+        qt = setTimeout(done, 1200);   // 一直有变动也别拖太久
+      };
+      if (document.readyState === 'complete') setTimeout(armQuiet, 150);
+      else window.addEventListener('load', () => setTimeout(armQuiet, 150), { once: true });
+      setTimeout(kick, 3000);          // 兜底
     } else {
       runPass(document.body);
     }
