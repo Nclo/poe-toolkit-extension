@@ -103,7 +103,8 @@
       "resources": [
         "guide-translate/dict/lang-sc.json",
         "guide-translate/dict/lang-tc.json",
-        "guide-translate/dict-src/poe-terms.json"
+        "guide-translate/dict-src/poe-terms.json",
+        "content-scripts/s2t.json"
       ],
       "matches": [
         "*://mobalytics.gg/*",

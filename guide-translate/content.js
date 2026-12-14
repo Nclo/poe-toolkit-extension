@@ -15,7 +15,7 @@
   if (window.__poewaGuide) return;
   window.__poewaGuide = true;
 
-  const BUILD = '2026-12-14b';
+  const BUILD = '2026-12-14i';
   const HOST = location.hostname;
   const IS_MOB = /(^|\.)mobalytics\.gg$/i.test(HOST);
   const IS_MAX = /(^|\.)maxroll\.gg$/i.test(HOST);
@@ -65,6 +65,7 @@
   let termMap = null;         // en(小写) -> {en, sc, tc}
   let termMaxWords = 6;
   let busy = false;
+  let pendingFull = false;        // busy 期间收到「整页重跑」请求（语言切换），本轮结束后补跑
   const extraRoots = new Set();   // 增量待翻译的根节点（新增子树），替代整页重扫
   let mtFailLogged = false;
   let mtFailLogged2 = false;
@@ -174,15 +175,67 @@
     return termMap;
   }
 
+  // ---------------- 繁简本地转换 ----------------
+  // 站点自带中文时（如 poe.ninja 切到繁中界面），正文不是英文，走不了词表/术语/机翻，
+  // 直接用字表做繁简互转：零网络、切换即时生效。
+  let zhMaps = null;
+  let zhLoading = null;
+  function loadZhMaps() {
+    if (zhMaps) return Promise.resolve(zhMaps);
+    if (!zhLoading) {
+      zhLoading = (async () => {
+        const res = await fetch(resource('content-scripts/s2t.json'));
+        if (!res.ok) throw new Error('s2t http ' + res.status);
+        const j = await res.json();
+        const s2t = new Map();
+        const t2s = new Map();
+        const m = j.chars || {};
+        for (const k in m) {
+          const v = m[k];
+          if (!k || !v || k === v) continue;
+          s2t.set(k, v);                 // 简 → 繁
+          if (!t2s.has(v)) t2s.set(v, k); // 繁 → 简（多对一取首个）
+        }
+        zhMaps = { s2t: s2t, t2s: t2s };
+        log('s2t loaded', s2t.size);
+        return zhMaps;
+      })();
+      zhLoading.catch(() => { zhLoading = null; });
+    }
+    return zhLoading;
+  }
+
+  function zhConvert(text, code) {
+    if (!zhMaps) return text;
+    const m = code === 'tc' ? zhMaps.s2t : zhMaps.t2s;
+    let out = '';
+    let hit = 0;
+    for (const ch of text) {
+      const v = m.get(ch);
+      if (v) { out += v; hit++; } else out += ch;
+    }
+    return hit ? out : text;
+  }
+
   // ---------------- 译文缓存 ----------------
   function cacheKey(t) {
     const tg = termsLang === 'tc' ? 'zht' : 'zhs';
     return CACHE_PREFIX + tg + ':' + t.length + ':' + t.slice(0, 120);
   }
 
+  // 译文缓存键：code 可显式指定语言（机翻回包要按「发起请求时」的语言落盘，
+  // 否则请求在途期间用户切了语言，结果会被写进另一语言的槽位 → 切换后命中错译文）
+  function cacheKey(t, code) {
+    const tg = (code || termsLang) === 'tc' ? 'zht' : 'zhs';
+    return CACHE_PREFIX + tg + ':' + t.length + ':' + t.slice(0, 120);
+  }
+
+  // 机翻目标语言（sc/tc）：语言切换期间用它判断「结果是否还属于当前语言」
+  function mtCode() { return termsLang === 'tc' ? 'tc' : 'sc'; }
+
   // 内存缓存同样按「语言 + 原文」作键：简/繁两套译文并存，来回切换无需清空重翻
-  function cacheGet(t) {
-    const ck = cacheKey(t);
+  function cacheGet(t, code) {
+    const ck = cacheKey(t, code);
     let rec = cache.has(ck) ? cache.get(ck) : null;
     if (!rec) {
       try {
@@ -197,9 +250,9 @@
     if (typeof rec === 'string') rec = { o: rec };
     return { out: rec.o, mt: rec.b ? { body: rec.b, list: rec.l || [] } : null };
   }
-  function cacheSet(t, out, mt) {
+  function cacheSet(t, out, mt, code) {
     const rec = mt ? { o: out, b: mt.body, l: mt.list } : { o: out };
-    const ck = cacheKey(t);
+    const ck = cacheKey(t, code);
     cache.set(ck, rec);
     try { localStorage.setItem(ck, JSON.stringify(rec)); } catch (_) {}
     // 再异步写一份到扩展存储：poe.ninja 等站点上 localStorage 可能因配额写入失败，
@@ -496,6 +549,14 @@
     const cached = cacheGet(text);
     if (cached) { br.cache++; return cached; }
 
+    // 站点自带中文：按目标语言做本地繁简互转（EN 档由 runPass 提前返回，不会到这里）
+    if (CN_RE.test(text)) {
+      if (!zhMaps) { loadZhMaps().catch(() => {}); return { out: null }; }
+      const conv = zhConvert(text, mtCode());
+      if (conv && conv !== text) { br.dict++; return { out: conv }; }
+      return { out: text };            // 已是目标语言 / 繁简同形：写回原样并记 origs，避免反复处理
+    }
+
     // L2/L3：词典（仅短文本；命中但无有效译文时不拦截，继续走机翻）
     const words = text.split(/\s+/).length;
     if (words <= 8) {
@@ -620,7 +681,15 @@
       const src = force && known != null ? known : txt;
       const t = src.trim();
       if (!t || t.length < 2) continue;
-      if (known == null && CN_RE.test(t)) continue;        // 已是中文
+      // 站点自带中文（poe.ninja 切繁中）：原文就是中文，走本地繁简互转；
+      // 判断必须放在「无英文则跳过」之前，否则切换时 force 重跑会被这条规则挡掉
+      if (CN_RE.test(t)) {
+        if (termsLang === 'en') continue;
+        if (!force && known != null) continue;   // 增量模式：已处理过就不再动
+        if (shouldSkip(node)) continue;
+        out.push(node);
+        continue;
+      }
       if (!/[A-Za-z]{2}/.test(t)) continue;                 // 无英文
       if (!force && known != null) continue;                // 非全量：跳过已处理
       if (shouldSkip(node)) continue;
@@ -672,11 +741,14 @@
 
   // 按「条数 + 字符」双上限组批，批次级并发请求，最后统一回填节点
   async function runMTJobs(jobs, bodies) {
+    // 本批结果的目标语言快照：请求在途期间用户可能切换语言，
+    // 落盘和回填都必须按「发起时的语言」，否则简体结果会写进 zht 槽位并被下一轮直接命中
+    const code = mtCode();
     // 1) 二次命中译文缓存（内存/localStorage）→ 不再请求
     const resolved = new Map();     // 原文 -> { out, mt }
     const queue = [];
     for (const t of bodies.keys()) {
-      const c = cacheGet(t);
+      const c = cacheGet(t, code);
       if (c) resolved.set(t, c);
       else queue.push(t);
     }
@@ -702,16 +774,18 @@
           const raw = arr[i];
           if (!raw) continue;
           const p = bodies.get(t);
-          const restored = restoreTerms(raw, p.list);
+          const restored = restoreTerms(raw, p.list, code);
           if (!restored || restored === t) continue;
           const mt = { body: raw, list: p.list };
-          cacheSet(t, restored, mt);   // 下次直接命中缓存，切语言也能原地回填
+          cacheSet(t, restored, mt, code);   // 按发起请求时的语言落盘
           resolved.set(t, { out: restored, mt: mt });
         }
       }
     }
     await Promise.all(Array.from({ length: Math.min(MT_CONC, batches.length) }, worker));
-    // 4) 回填节点
+    // 4) 回填节点：期间切换过语言就放弃回填（结果已按旧语言入缓存，
+    //    切换触发的整页重跑会用新语言重新处理，避免把旧语言译文刷上屏）
+    if (code !== mtCode()) return 0;
     let done = 0;
     for (const j of jobs) {
       if (!j.node.isConnected || !lang) break;
@@ -731,7 +805,10 @@
   async function runPass(root, force) {
     if (!lang || bodyOriginal) return;                // EN 档：显示原版，不翻译
     if (busy) {                          // 进行中：把根节点排到本轮之后
-      (Array.isArray(root) ? root : [root || document.body]).forEach((r) => extraRoots.add(r));
+      // 语言切换要求「整页按新语言重跑」：本轮结束前必须记住这个意图，
+      // 否则只把 body 塞进 extraRoots，后续 flushRoots 不带 force → 已译节点全被跳过 → 表现为切换无效
+      if (force) pendingFull = true;
+      else (Array.isArray(root) ? root : [root || document.body]).forEach((r) => extraRoots.add(r));
       return;
     }
     busy = true;
@@ -739,6 +816,7 @@
     try {
       await loadTerms();
       try { await loadDict('sc'); } catch (e) { log('dict sc 失败', e && e.message); }
+      await loadZhMaps().catch(() => {});   // 繁简字表（站点自带中文时用于本地转换）
       loadDict('tc').catch(() => {});   // 后台预加载繁体词表，供即时切换
       const dn = decorateItems();
       if (dn) log('items renamed', dn);
@@ -790,7 +868,11 @@
     } finally {
       busy = false;
       log('branch', JSON.stringify(br), 'mt', JSON.stringify(mtStat));
-      if (extraRoots.size) setTimeout(flushRoots, 0);
+      if (pendingFull) {                 // 语言切换被本轮挡住：补一次整页重跑
+        pendingFull = false;
+        extraRoots.clear();
+        setTimeout(() => runPass(document.body, true), 0);
+      } else if (extraRoots.size) setTimeout(flushRoots, 0);
       updateBar();
     }
   }
@@ -925,7 +1007,12 @@
       const b = document.createElement('span');
       b.textContent = TERM_LABEL[mode];
       b.style.cssText = 'padding:2px 0;border-radius:5px;cursor:pointer;font-size:10px;text-align:center;border:1px solid transparent;transition:all .15s';
-      b.addEventListener('click', (e) => { e.stopPropagation(); setTerms(mode); });
+      b.addEventListener('click', (e) => {
+        e.stopPropagation();
+        // poe.ninja：EN/繁 点击的是「切换网站自身语言版本」，简档才是插件翻译
+        if (IS_NINJA && mode !== 'sc') switchSite(mode);
+        else setTerms(mode);
+      });
       bar.appendChild(b);
       barBtns[mode] = b;
     });
@@ -936,6 +1023,62 @@
     loadBarPos();
     bindBarDrag(bar, label);
     updateBar();
+  }
+
+  // poe.ninja 的语言版本由路径前缀决定：/zh-tw/ 繁体站、无前缀为英文站。
+  // 点 EN/繁 直接切到对应语言版本站点（站点自身译文，非插件翻译），并记下档位，
+  // 这样整页加载后仍是「原版」而不是被插件再翻一遍。
+  // 关键：必须等档位写入 storage 再跳转，否则新页面读到的还是旧档位（=简），会整页重翻一遍，
+  // 表现就是「简→EN/繁 有延迟」。
+  function saveSettingsAsync(v) {
+    return new Promise((resolve) => {
+      try {
+        if (!store) { localStorage.setItem('poewa_guide', JSON.stringify(v)); resolve(); return; }
+        store.get(['poewaGuide', 'poeWaGuide'], (r) => {
+          const cur = (r && (r.poewaGuide || r.poeWaGuide)) || {};
+          try { store.set({ poewaGuide: Object.assign({}, cur, { sites: sites }, v) }, () => resolve()); }
+          catch (_) { resolve(); }
+        });
+      } catch (_) { resolve(); }
+    });
+  }
+
+  // 站点若自带指向目标语言版本的链接（astro 站内路由 = 无整页刷新），优先点它
+  function findLangLink(target) {
+    try {
+      const as = document.querySelectorAll('a[href]');
+      for (const a of as) {
+        const u = new URL(a.getAttribute('href'), location.href);
+        if (u.origin === location.origin && (u.pathname + u.search) === target) return a;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  async function switchSite(mode) {
+    const bare = location.pathname.replace(/^\/(zh-tw|zh-cn)(?=\/|$)/, '') || '/';
+    const target = (mode === 'tc' ? '/zh-tw' : '') + bare + location.search + location.hash;
+    setBar('切换中…');
+    await saveSettingsAsync({ termsLang: mode });     // 先落盘，避免新页面按旧档位重翻
+    if (window.__poewaNoNav) { window.__lastNav = target; return; }   // 测试钩子
+    const link = findLangLink(target);
+    if (link) { link.click(); return; }               // 站点自带路由，最快
+    location.href = target;
+  }
+
+  // 预取另一语言版本：点 EN/繁 时 HTML 已在缓存里，把整页加载的等待压到最低
+  function prefetchAltLang() {
+    if (!IS_NINJA) return;
+    const has = /^\/(zh-tw|zh-cn)(?=\/|$)/.test(location.pathname);
+    const bare = location.pathname.replace(/^\/(zh-tw|zh-cn)(?=\/|$)/, '') || '/';
+    const alt = (has ? '' : '/zh-tw') + bare + location.search;
+    try {
+      const l = document.createElement('link');
+      l.rel = 'prefetch';
+      l.as = 'document';
+      l.href = alt;
+      document.head.appendChild(l);
+    } catch (_) {}
   }
 
   function updateBar() {
@@ -989,8 +1132,10 @@
     updateBar();
   }
 
-  // 站点原版档：仅 EN（正文保持网站原版）；繁/简都走插件翻译
-  function plainMode() { return termsLang === 'en'; }
+  // 站点原版档：EN；以及 poe.ninja 的繁中档。
+  // 忍者网自带多语言界面，英/繁两档一律显示网站原版（英文站为英文、繁中站为繁中），
+  // 只有「简」档才由插件翻译，这样在英/繁网页之间切换都不会打架。
+  function plainMode() { return termsLang === 'en' || (IS_NINJA && termsLang !== 'sc'); }
 
   // 语言切换：术语先就地换（毫秒级），再整页按原文重跑一遍。
   // 简/繁各有一份独立的译文缓存（键含 zhs/zht），来回切换时第二轮几乎全部命中，
@@ -1002,9 +1147,10 @@
     if (changed && !fromStorage) saveSettings({ termsLang: mode });
     if (!lang) lang = 'sc';
     bodyOriginal = plainMode();
+    log('switch', mode, 'changed=' + changed, 'plain=' + bodyOriginal, 'busy=' + busy);
     if (bodyOriginal) {
       applyTerms();                                  // 立即还原为站点原版
-      setBar('原版英文');
+      setBar(IS_NINJA && mode !== 'en' ? '站点原版' : '原版英文');
       log('switch', mode, 'plain');
       return;
     }
@@ -1446,6 +1592,7 @@
       runPass(document.body);
     }
     armObserver();
+    setTimeout(prefetchAltLang, 2500);   // 静默预取另一语言版本，供 EN/繁 切换使用
     log('v' + BUILD + ' ready site=' + SITE + ' terms=' + termsLang + ' plain=' + bodyOriginal + ' mt=' + mtProvider);
   }
 
