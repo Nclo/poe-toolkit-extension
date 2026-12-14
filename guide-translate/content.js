@@ -15,7 +15,7 @@
   if (window.__poewaGuide) return;
   window.__poewaGuide = true;
 
-  const BUILD = '2026-12-11f';
+  const BUILD = '2026-12-14a';
   const HOST = location.hostname;
   const IS_MOB = /(^|\.)mobalytics\.gg$/i.test(HOST);
   const IS_MAX = /(^|\.)maxroll\.gg$/i.test(HOST);
@@ -180,14 +180,16 @@
     return CACHE_PREFIX + tg + ':' + t.length + ':' + t.slice(0, 120);
   }
 
+  // 内存缓存同样按「语言 + 原文」作键：简/繁两套译文并存，来回切换无需清空重翻
   function cacheGet(t) {
-    let rec = cache.has(t) ? cache.get(t) : null;
+    const ck = cacheKey(t);
+    let rec = cache.has(ck) ? cache.get(ck) : null;
     if (!rec) {
       try {
-        const s = localStorage.getItem(cacheKey(t));
+        const s = localStorage.getItem(ck);
         if (s) {
           try { rec = JSON.parse(s); } catch (_) { rec = { o: s }; }
-          cache.set(t, rec);
+          cache.set(ck, rec);
         }
       } catch (_) {}
     }
@@ -197,11 +199,12 @@
   }
   function cacheSet(t, out, mt) {
     const rec = mt ? { o: out, b: mt.body, l: mt.list } : { o: out };
-    cache.set(t, rec);
-    try { localStorage.setItem(cacheKey(t), JSON.stringify(rec)); } catch (_) {}
+    const ck = cacheKey(t);
+    cache.set(ck, rec);
+    try { localStorage.setItem(ck, JSON.stringify(rec)); } catch (_) {}
     // 再异步写一份到扩展存储：poe.ninja 等站点上 localStorage 可能因配额写入失败，
     // 那样翻页/刷新回来会把整页重新机翻（用户感知为「翻回去又重译」）
-    persistPut(PCACHE_PREFIX + cacheKey(t), Object.assign({ t: t }, rec));
+    persistPut(PCACHE_PREFIX + ck, Object.assign({ t: t }, rec));
   }
 
   // ---------------- 译文缓存持久层（chrome.storage.local，异步批量） ----------------
@@ -246,7 +249,8 @@
               if (k.indexOf(PCACHE_PREFIX) !== 0) continue;
               const rec = all[k];
               if (!rec || typeof rec !== 'object' || typeof rec.t !== 'string') continue;
-              if (!cache.has(rec.t)) cache.set(rec.t, { o: rec.o, b: rec.b, l: rec.l });
+              const ck = k.slice(PCACHE_PREFIX.length);   // 与 cacheGet/cacheSet 的内存键保持一致
+              if (!cache.has(ck)) cache.set(ck, { o: rec.o, b: rec.b, l: rec.l });
               n++;
             }
           }
@@ -342,7 +346,7 @@
   }
 
   // 正文长句内术语与正文语言保持一致
-  function bodyTermCode() { return termsLang === 'en' ? 'sc' : termsLang; }
+  function bodyTermCode() { return plainMode() ? 'sc' : termsLang; }
 
   // Craft of Exile 自带语言选项（cn/tw/us）：插件跟随站点语言，不显示悬浮球
   function coeSiteLang() {
@@ -603,7 +607,8 @@
     return false;
   }
 
-  function collectUnits(root) {
+  // force=true：把「已译节点」也纳入（语言切换时按原始英文重跑，无需先把页面还原成英文）
+  function collectUnits(root, force) {
     const out = [];
     const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
     let node;
@@ -611,11 +616,13 @@
       // 先做便宜的文本判定，closest 放到最后（每节点一次祖先查询，代价最高）
       const txt = node.nodeValue;
       if (!txt) continue;
-      const t = txt.trim();
+      const known = origs.get(node);                       // 已译节点：以其原始英文判定
+      const src = force && known != null ? known : txt;
+      const t = src.trim();
       if (!t || t.length < 2) continue;
-      if (CN_RE.test(t)) continue;               // 已是中文
-      if (!/[A-Za-z]{2}/.test(t)) continue;       // 无英文
-      if (origs.has(node)) continue;              // 已处理
+      if (known == null && CN_RE.test(t)) continue;        // 已是中文
+      if (!/[A-Za-z]{2}/.test(t)) continue;                 // 无英文
+      if (!force && known != null) continue;                // 非全量：跳过已处理
       if (shouldSkip(node)) continue;
       out.push(node);
     }
@@ -721,8 +728,8 @@
     return done;
   }
 
-  async function runPass(root) {
-    if (!lang || bodyOriginal) return;   // EN 档：显示原版，不翻译
+  async function runPass(root, force) {
+    if (!lang || bodyOriginal) return;                // EN 档：显示原版，不翻译
     if (busy) {                          // 进行中：把根节点排到本轮之后
       (Array.isArray(root) ? root : [root || document.body]).forEach((r) => extraRoots.add(r));
       return;
@@ -742,7 +749,7 @@
       const roots = Array.isArray(root) ? root : [root || document.body];
       for (const r of roots) {
         if (!r) continue;
-        for (const nd of collectUnits(r)) {
+        for (const nd of collectUnits(r, force)) {
           if (seen.has(nd)) continue;
           seen.add(nd);
           nodes.push(nd);
@@ -755,7 +762,7 @@
       // 阶段一：本地层同步上屏（缓存/词表/术语），立刻可见
       for (const node of nodes) {
         if (!node.isConnected || !lang) break;
-        const raw = node.nodeValue;
+        const raw = (force && origs.get(node)) || node.nodeValue;
         const t = raw.trim();
         if (!t) continue;
         let r = null;
@@ -903,27 +910,27 @@
     bar.setAttribute('data-poewa-skip', '1');
     Object.assign(bar.style, {
       position: 'fixed', right: '14px', top: '14px', zIndex: '2147483000',
-      display: 'flex', flexDirection: 'column', gap: '4px', alignItems: 'stretch',
-      padding: '7px 7px', borderRadius: '12px', minWidth: '46px',
+      display: 'flex', flexDirection: 'column', gap: '3px', alignItems: 'stretch',
+      padding: '5px 3px', borderRadius: '8px', width: '30px', boxSizing: 'border-box',
       background: 'rgba(18,18,24,.88)', color: '#e8e8f0',
-      font: '12px/1.4 system-ui,sans-serif', boxShadow: '0 4px 16px rgba(0,0,0,.35)',
+      font: '11px/1.4 system-ui,sans-serif', boxShadow: '0 4px 16px rgba(0,0,0,.35)',
       userSelect: 'none',
     });
     const label = document.createElement('span');
-    label.textContent = 'Poe\nToolkit';
+    label.textContent = 'POE';
     label.title = 'Poe Toolkit · 流放之路工具箱';
-    label.style.cssText = 'font-weight:700;color:#d9a35f;font-size:10px;line-height:1.2;text-align:center;white-space:pre-line;margin-bottom:1px';
+    label.style.cssText = 'font-weight:700;color:#d9a35f;font-size:8.5px;line-height:1.2;text-align:center;letter-spacing:-.3px;margin-bottom:1px';
     bar.appendChild(label);
-    ['en', 'tc', 'sc'].forEach((mode) => {
+    ;(IS_NINJA ? ['en', 'sc'] : ['en', 'tc', 'sc']).forEach((mode) => {   // ninja 繁中由站点提供，不设该档
       const b = document.createElement('span');
       b.textContent = TERM_LABEL[mode];
-      b.style.cssText = 'padding:2px 4px;border-radius:8px;cursor:pointer;font-size:11px;text-align:center;border:1px solid transparent;transition:all .15s';
+      b.style.cssText = 'padding:2px 0;border-radius:5px;cursor:pointer;font-size:10px;text-align:center;border:1px solid transparent;transition:all .15s';
       b.addEventListener('click', (e) => { e.stopPropagation(); setTerms(mode); });
       bar.appendChild(b);
       barBtns[mode] = b;
     });
     barInfo = document.createElement('span');
-    barInfo.style.cssText = 'opacity:.7;font-size:9.5px;text-align:center;line-height:1.3';
+    barInfo.style.cssText = 'opacity:.7;font-size:8px;text-align:center;line-height:1.2;overflow-wrap:anywhere';
     bar.appendChild(barInfo);
     document.documentElement.appendChild(bar);
     loadBarPos();
@@ -932,9 +939,11 @@
   }
 
   function updateBar() {
+    // ninja 的繁/EN 都是「站点原版」，统一高亮 EN 档，避免出现无按钮可亮的状态
+    const cur = IS_NINJA && termsLang !== 'sc' ? 'en' : termsLang;
     for (const k in barBtns) {
       const b = barBtns[k];
-      const on = k === termsLang;
+      const on = k === cur;
       b.style.color = on ? '#6cc4e6' : '#9a9aa8';
       b.style.background = on ? '#15242c' : 'transparent';
       b.style.borderColor = on ? '#2b4a5c' : 'transparent';
@@ -950,9 +959,9 @@
   // termsLang='en' 时整页回退为原版英文（正文也还原）
   function applyTerms() {
     try { revertItems(); } catch (_) {}
-    if (termsLang !== 'en') decorateItems();   // 按新语言重新装饰物品名
+    if (!plainMode()) decorateItems();   // 按新语言重新装饰物品名
 
-    const showOriginal = termsLang === 'en';
+    const showOriginal = plainMode();
     const stale = [];
     touched.forEach((node) => {
       if (!node.isConnected) { stale.push(node); return; }
@@ -981,18 +990,28 @@
     updateBar();
   }
 
-  // 语言切换：EN 还原原版；简/繁 重新机翻正文（译文缓存按语言分开，切换回来可秒开）
-  function setTerms(mode) {
+  // 站点原版档：EN；以及 poe.ninja 的繁中档（忍者网自带繁中界面，插件只负责输出简体）
+  function plainMode() { return termsLang === 'en' || (IS_NINJA && termsLang !== 'sc'); }
+
+  // 语言切换：术语先就地换（毫秒级），再整页按原文重跑一遍。
+  // 简/繁各有一份独立的译文缓存（键含 zhs/zht），来回切换时第二轮几乎全部命中，
+  // 不再像旧版那样「先把整页还原成英文 → 清空缓存 → 重新机翻」而出现长时间闪烁/等待。
+  function setTerms(mode, fromStorage) {
     if (!mode) return;
     const changed = mode !== termsLang;
     termsLang = mode;
-    bodyOriginal = mode === 'en';
-    if (changed) saveSettings({ termsLang: mode });
-    if (bodyOriginal) { applyTerms(); setBar('原版英文'); return; }
-    if (changed) { restoreAll(); cache.clear(); }
-    applyTerms();
+    if (changed && !fromStorage) saveSettings({ termsLang: mode });
+    if (!lang) lang = 'sc';
+    bodyOriginal = plainMode();
+    if (bodyOriginal) {
+      applyTerms();                                  // 立即还原为站点原版
+      setBar(IS_NINJA && mode !== 'en' ? '站点原版（繁中由网站提供）' : '原版英文');
+      log('switch', mode, 'plain');
+      return;
+    }
+    applyTerms();                                    // 既有译文的术语立刻换成新语言
     setBar('已切换');
-    runPass(document.body);
+    runPass(document.body, true);                    // 全量重跑：已译节点按原文重算，缓存命中即秒回
   }
 
   // ---------------- ninja 筛选栏中文搜索（2026-12-11） ----------------
@@ -1179,7 +1198,9 @@
   }
 
   function hijackSearch(input, typed) {
-    const pane = input.closest(FILTER_PANE_SEL);
+    // 侧栏容器拿不到时回退到 body：poe.ninja 的筛选栏不一定是 nav/aside，
+    // 少了这个回退就还原不了行文本，站点按英文过滤中文文本 → 0 行 → 看起来「搜不到」
+    const pane = input.closest(FILTER_PANE_SEL) || document.body;
     // 侧栏存在即用它做「是否有结果」的判定范围（不再要求必须有 data-filter-key）
     const scope = pane || document;
     const seq = ++searchSeq;
@@ -1324,9 +1345,19 @@
     const byKey = el.closest('[data-filter-key]');
     if (byKey) return byKey;
     const pane = el.closest(FILTER_PANE_SEL);
-    if (!pane) return null;
-    const row = el.closest('a, button, li, label, [role="listitem"], [role="option"], [role="treeitem"]');
-    return row && pane.contains(row) && row !== pane ? row : null;
+    const ROW_SEL = 'a, button, li, label, [role="listitem"], [role="option"], [role="treeitem"]';
+    if (pane) {
+      const row = el.closest(ROW_SEL);
+      return row && pane.contains(row) && row !== pane ? row : null;
+    }
+    // 容器不匹配 nav/aside 时：仅在「中文劫持刚写下英文候选」期间，
+    // 把搜索框所在范围内的可点行认作筛选行（避免全站点击都被误判）
+    if (searchInput && searchInput.__poewaState) {
+      const host = searchInput.closest(FILTER_PANE_SEL) || document.body;
+      const row = el.closest(ROW_SEL);
+      return row && host.contains(row) && row !== host ? row : null;
+    }
+    return null;
   }
 
   // 只改 DOM 值、不派发事件（避免触发 React 重渲染打断点击）
@@ -1358,16 +1389,7 @@
 
       if (!siteEnabled()) { lang = null; restoreAll(); updateBar(); return; }
       if (nv.mtProvider) mtProvider = nv.mtProvider;
-      if (termChanged) {
-        bodyOriginal = termsLang === 'en';
-        if (bodyOriginal) { applyTerms(); return; }
-        restoreAll();
-        cache.clear();
-        applyTerms();
-        lang = 'sc';
-        runPass(document.body);
-        return;
-      }
+      if (termChanged) { setTerms(termsLang, true); return; }
       if (!lang) { lang = 'sc'; runPass(document.body); }
     });
   } catch (_) {}
@@ -1388,7 +1410,7 @@
       // 跟随站点自带语言选项（页面切换语言会整页刷新，重新执行 boot）
       termsLang = coeSiteLang();
     }
-    bodyOriginal = termsLang === 'en';   // 上次选的是 EN / 站点为英文：保持原版英文
+    bodyOriginal = plainMode();          // EN 档 / ninja 繁档：显示站点原版
     lang = 'sc';
     if (!IS_COE) { buildBar(); updateBar(); }   // Craft of Exile 使用站点语言选项，不显示悬浮球
     log('机翻服务:', mtProvider);
@@ -1399,7 +1421,7 @@
     loadDict('sc').catch(() => {});
     loadDict('tc').catch(() => {});
     if (IS_NINJA) {
-      armNinjaSearch();   // 筛选栏中文搜索：与翻译进度无关，尽早挂上监听
+      if (!bodyOriginal) armNinjaSearch();   // 仅简体档劫持中文搜索；原版档交给站点自身
       // ninja 是 astro-island 水合页：水合完成前不动 island 内节点。
       // 不再死等 3.5s——load 后等 DOM 连续 600ms 无新增（通常 1~1.5s）就开翻，
       // 3.5s 再兜底一次（幂等：已译节点与译文缓存会直接跳过）。
@@ -1425,7 +1447,8 @@
       runPass(document.body);
     }
     armObserver();
-    log('v' + BUILD + ' ready site=' + SITE + ' terms=' + termsLang + ' mt=' + mtProvider);
+    if (IS_NINJA && bodyOriginal) setBar('原版：点「简」翻译');
+    log('v' + BUILD + ' ready site=' + SITE + ' terms=' + termsLang + ' plain=' + bodyOriginal + ' mt=' + mtProvider);
   }
 
   if (document.readyState === 'loading') {
