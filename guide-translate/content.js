@@ -15,7 +15,7 @@
   if (window.__poewaGuide) return;
   window.__poewaGuide = true;
 
-  const BUILD = '2026-12-14a';
+  const BUILD = '2026-12-14b';
   const HOST = location.hostname;
   const IS_MOB = /(^|\.)mobalytics\.gg$/i.test(HOST);
   const IS_MAX = /(^|\.)maxroll\.gg$/i.test(HOST);
@@ -921,7 +921,7 @@
     label.title = 'Poe Toolkit · 流放之路工具箱';
     label.style.cssText = 'font-weight:700;color:#d9a35f;font-size:8.5px;line-height:1.2;text-align:center;letter-spacing:-.3px;margin-bottom:1px';
     bar.appendChild(label);
-    ;(IS_NINJA ? ['en', 'sc'] : ['en', 'tc', 'sc']).forEach((mode) => {   // ninja 繁中由站点提供，不设该档
+    ['en', 'tc', 'sc'].forEach((mode) => {
       const b = document.createElement('span');
       b.textContent = TERM_LABEL[mode];
       b.style.cssText = 'padding:2px 0;border-radius:5px;cursor:pointer;font-size:10px;text-align:center;border:1px solid transparent;transition:all .15s';
@@ -939,8 +939,7 @@
   }
 
   function updateBar() {
-    // ninja 的繁/EN 都是「站点原版」，统一高亮 EN 档，避免出现无按钮可亮的状态
-    const cur = IS_NINJA && termsLang !== 'sc' ? 'en' : termsLang;
+    const cur = termsLang;
     for (const k in barBtns) {
       const b = barBtns[k];
       const on = k === cur;
@@ -990,8 +989,8 @@
     updateBar();
   }
 
-  // 站点原版档：EN；以及 poe.ninja 的繁中档（忍者网自带繁中界面，插件只负责输出简体）
-  function plainMode() { return termsLang === 'en' || (IS_NINJA && termsLang !== 'sc'); }
+  // 站点原版档：仅 EN（正文保持网站原版）；繁/简都走插件翻译
+  function plainMode() { return termsLang === 'en'; }
 
   // 语言切换：术语先就地换（毫秒级），再整页按原文重跑一遍。
   // 简/繁各有一份独立的译文缓存（键含 zhs/zht），来回切换时第二轮几乎全部命中，
@@ -1005,7 +1004,7 @@
     bodyOriginal = plainMode();
     if (bodyOriginal) {
       applyTerms();                                  // 立即还原为站点原版
-      setBar(IS_NINJA && mode !== 'en' ? '站点原版（繁中由网站提供）' : '原版英文');
+      setBar('原版英文');
       log('switch', mode, 'plain');
       return;
     }
@@ -1447,7 +1446,6 @@
       runPass(document.body);
     }
     armObserver();
-    if (IS_NINJA && bodyOriginal) setBar('原版：点「简」翻译');
     log('v' + BUILD + ' ready site=' + SITE + ' terms=' + termsLang + ' plain=' + bodyOriginal + ' mt=' + mtProvider);
   }
 
