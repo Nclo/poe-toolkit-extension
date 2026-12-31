@@ -15,7 +15,7 @@
   if (window.__poewaGuide) return;
   window.__poewaGuide = true;
 
-  const BUILD = '2026-12-14i';
+  const BUILD = '2026-12-31a';
   const HOST = location.hostname;
   const IS_MOB = /(^|\.)mobalytics\.gg$/i.test(HOST);
   const IS_MAX = /(^|\.)maxroll\.gg$/i.test(HOST);
@@ -39,12 +39,17 @@
   const PCACHE_PREFIX = 'poewaCache:';   // chrome.storage.local 持久层前缀（localStorage 不可靠时兜底）
 
   // 跳过区域：脚本/样式/代码/输入/编辑器/自绘 UI
+  // pobb.in：装备卡 / 宝石 / 天赋节点 / 物品摘要 / 概况数值 由官方词表引擎负责，
+  // 这里整块跳过，本脚本只补译页面其余文案（导航、按钮、升级路线等），避免两套实现互相覆盖。
+  const POBB_OWNED = IS_POBB
+    ? '.pob-item, [data-gem-id], [data-node-id], .min-w-48, main [data-route] .inline-block'
+    : '';
   const SKIP_SEL = [
     'script', 'style', 'noscript', 'code', 'pre', 'kbd', 'samp', 'textarea',
     'svg', 'canvas', 'iframe', 'select', 'option',
     '[contenteditable=""]', '[contenteditable="true"]', '[role="textbox"]',
-    '.poewa-bar', '[data-poewa-skip]',
-  ].join(',');
+    '.poewa-bar', '[data-poewa-skip]', POBB_OWNED,
+  ].filter(Boolean).join(',');
 
   function log() {
     try { console.log.apply(console, ['[Poe Toolkit]'].concat([].slice.call(arguments))); } catch (_) {}
@@ -74,6 +79,7 @@
   let origs = new WeakMap();     // 文本节点 -> 原文
   const touched = new Set();     // 已写入译文的文本节点
   const viaDict = new WeakSet(); // 其中来自词典（术语），切换术语语言时需重写
+  const offi = new WeakSet();    // 其中来自官方语言包模板，切换术语语言时需重写
   const mtMeta = new WeakMap();  // 机翻节点 -> { body(含占位符), list(术语对象) }
   const itemTextNodes = new Set(); // maxroll 嵌套名称文本节点
   const cache = new Map();       // 文本 -> 译文（内存）
@@ -173,6 +179,97 @@
     } catch (_) {}
     log('terms loaded', Object.keys(termMap).length);
     return termMap;
+  }
+
+  // ---------------- 官方语言包补译（en → zh-TW） ----------------
+  // 来源与基座（PoeXD）市集词缀翻译库同源：json/poe{1,2}/locales/{en,zh-TW|zh-CN} 官方语言包
+  // + json/poe{1,2}/stat-aliases.json（同一词缀的其它英文措辞），由 .devtest/build-official-dict.py 配对生成。
+  // 键是「数字/占位符归一成 #」的英文，值是官方译文模板（可能含 {0:d} / # 占位）。
+  // 用途：① 中文站点（poe.ninja 繁中站、CoE 繁中站）上 GGG 官方译文缺失的词条仍是英文；
+  //       ② 其它站点（maxroll/mobalytics/wiki/pobb）的英文词缀，命中即用官方译文，不机翻。
+  const OFF_FILE = {
+    tc: 'guide-translate/dict/official-tc.json',
+    sc: 'guide-translate/dict/official-sc.json',
+  };
+  const offDicts = { tc: null, sc: null };
+  const offLoading = {};
+  function loadOfficial(code) {
+    const c = code === 'sc' ? 'sc' : 'tc';
+    if (offDicts[c]) return Promise.resolve(offDicts[c]);
+    if (!offLoading[c]) {
+      offLoading[c] = (async () => {
+        const res = await fetch(resource(OFF_FILE[c]));
+        if (!res.ok) throw new Error('official http ' + res.status);
+        const j = await res.json();
+        offDicts[c] = j.lines || {};
+        // 词表版本变化 → 清一次译文缓存：旧版本机翻过的句子会被官方模板取代
+        try {
+          const v = j.v || '0';
+          const vk = 'poewa_offv_' + c;
+          if (localStorage.getItem(vk) !== v) {
+            purgeCacheAll('官方词表版本变化');
+            try { localStorage.setItem(vk, v); } catch (_) {}
+          }
+        } catch (_) {}
+        log('official dict loaded', c, Object.keys(offDicts[c]).length);
+        return offDicts[c];
+      })();
+      offLoading[c].catch(() => { delete offLoading[c]; });
+    }
+    return offLoading[c];
+  }
+
+  const OFF_PH = /\{[^{}]{1,12}\}/g;
+  const OFF_HOLE = /\{[^{}]{1,12}\}|#/g;
+
+  function offKey(text) {
+    return text
+      .replace(/\+(?=#|\d|\{)/g, '')                // "+3" 与 "{0:+d}" 归一（符号由模板决定）
+      .replace(OFF_PH, '#')
+      .replace(/\d+(?:\.\d+)?/g, '#')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .toLowerCase();
+  }
+
+  function offFill(tpl, nums) {
+    const holes = tpl.match(OFF_HOLE);
+    if (!holes || !holes.length) {
+      // 译文里数字是写死的：只有数字集合与原文一致才采用，避免键碰撞时张冠李戴
+      if (!nums.length) return tpl;
+      const fixed = tpl.match(/\d+(?:\.\d+)?/g) || [];
+      const a = fixed.slice().sort();
+      const b = nums.map((v) => String(v).replace(/^\+/, '')).sort();
+      return a.length === b.length && a.every((v, i) => v === b[i]) ? tpl : null;
+    }
+    if (holes.length !== nums.length) return null;   // 数量对不上：宁可不翻，避免丢数字
+    const idx = holes.map((h) => (h === '#' ? -1 : parseInt(h.slice(1), 10)));
+    const byIndex = idx.every((x) => x >= 0)
+      && idx.slice().sort((a, b) => a - b).every((v, i) => v === i);
+    let k = 0;
+    const out = tpl.replace(OFF_HOLE, (m) => {
+      const v = byIndex ? nums[parseInt(m.slice(1), 10)] : nums[k++];
+      return v == null ? m : v;
+    });
+    return out.replace(/\+\+/g, '+');
+  }
+
+  // 英文文本 → 目标语言（官方模板命中）；未命中返回 null
+  function offTranslate(text, code) {
+    const dict = offDicts[code === 'sc' ? 'sc' : 'tc'];
+    if (!dict) return null;
+    if (!/[A-Za-z]{2}/.test(text) || CN_RE.test(text)) return null;
+    const nums = [];
+    const norm = text.replace(/\+?\d+(?:\.\d+)?|\{[^{}]{1,12}\}/g, (m) => {
+      nums.push(m);
+      return '#';
+    });
+    const tpl = dict[offKey(norm)];
+    if (tpl) return offFill(tpl, nums);
+    // 「Bonded: 25% increased Fire Damage」这类带来源前缀的行：剥掉前缀再试一次
+    const strip = text.replace(/^[A-Za-z][A-Za-z '()\-]{1,24}:\s+/, '');
+    if (strip !== text) return offTranslate(strip, code);
+    return null;
   }
 
   // ---------------- 繁简本地转换 ----------------
@@ -401,22 +498,43 @@
   // 正文长句内术语与正文语言保持一致
   function bodyTermCode() { return plainMode() ? 'sc' : termsLang; }
 
-  // Craft of Exile 自带语言选项（cn/tw/us）：插件跟随站点语言，不显示悬浮球
-  function coeSiteLang() {
+  // Craft of Exile 自带语言选项（cn/tw/us）：插件跟随站点语言
+  function coeRawLang() {
     try {
       const q = new URLSearchParams(location.search).get('language');
       const m = document.cookie.match(/(?:^|;\s*)language=([^;]+)/);
-      const v = String(q || (m && m[1]) || 'cn').toLowerCase();
+      return String(q || (m && m[1]) || 'cn').toLowerCase();
+    } catch (_) { return 'cn'; }
+  }
+  function coeSiteLang() {
+    try {
+      const v = coeRawLang();
       if (v === 'tw' || v === 'zh-tw' || v === 'cht') return 'tc';
       if (v === 'us' || v === 'en' || v === 'eng') return 'en';
       return 'sc';
     } catch (_) { return 'sc'; }
   }
 
+  // CoE 悬浮球不做即时机翻切换：站点文案由服务端按 ?language= 本地化，
+  // 点按钮等价于点站点自己的语言切换器（写 cookie + 参数 + 整页重载），
+  // 重载后由 coeSiteLang() 把术语档位对齐到站点语言。
+  const COE_LANG = { sc: 'cn', tc: 'tw', en: 'us' };
+  function switchCoeLang(mode) {
+    const code = COE_LANG[mode] || 'us';
+    if (coeRawLang() === code) { setBar('已是该语言'); return; }
+    setBar('切换站点语言…');
+    try { document.cookie = 'language=' + code + '; path=/'; } catch (_) {}
+    try {
+      const u = new URL(location.href);
+      u.searchParams.set('language', code);
+      location.href = u.toString();
+    } catch (_) { location.reload(); }
+  }
+
   // ---------------- 机翻（在线服务；失败回退 Microsoft） ----------------
   let apiFailLogged = false;
   const mtStat = { calls: 0, ok: 0, empty: 0, fail: 0, err: '', sample: '' };
-  const br = { cache: 0, dict: 0, dictNull: 0, short: 0, mt: 0 };
+  const br = { cache: 0, dict: 0, dictNull: 0, official: 0, short: 0, mt: 0 };
 
   // 在线服务：交给后台 service worker 代发请求（规避页面 CORS）
   function apiTranslate(text, provider) {
@@ -578,6 +696,12 @@
       }
     } catch (_) {}
 
+    // 官方语言包模板（GGG en/zh-TW|zh-CN 配对 + stat-aliases 别名）：命中即精确译文，不动机翻
+    try {
+      const o = offTranslate(text, bodyTermCode() === 'tc' ? 'tc' : 'sc');
+      if (o && o !== text) { br.official++; return { out: o, official: true }; }
+    } catch (_) {}
+
     // CoE 繁体模式：站点本身已是繁体，且繁体语言包需手势下载，不再机翻，保持纯繁体页面
     if (IS_COE && termsLang === 'tc') { br.short++; return { out: null }; }
 
@@ -585,6 +709,24 @@
     const singleOk = (IS_COE || IS_FB || IS_WIKI) && /^[A-Za-z][A-Za-z'’\-]{3,}[.!?:]?$/.test(text.trim());
     if (words < 2 && !singleOk) { br.short++; return { out: null }; }
     return null;   // 需机翻
+  }
+
+  // 站点原版档（poe.ninja 繁中站）的补译：只处理残留英文，优先官方模板/术语，长句才机翻。
+  // 返回 { out } 表示完成（含 {out:null} 保持原文）；返回 null 表示交给机翻。
+  function translateResidual(text) {
+    try {
+      const o = offTranslate(text, 'tc');
+      if (o && o !== text) { br.official++; return { out: o, official: true }; }
+    } catch (_) {}
+    try {
+      const tv = termMap && termMap[text.trim().toLowerCase()];
+      const tr = tv && tv.tc;
+      if (tr && tr !== text) { br.dict++; return { out: tr }; }
+    } catch (_) {}
+    // 短词 / 全大写的专有名词串（build 标题、商家名）原样保留，避免机翻乱造
+    const words = text.split(/\s+/).filter(Boolean);
+    if (words.length < 3 || !/(^|\s)[a-z][a-z'’,.\-]*/.test(text)) { br.short++; return { out: null }; }
+    return null;
   }
 
   // ---------------- 物品链接直查 ----------------
@@ -802,8 +944,17 @@
     return done;
   }
 
+  // 站点原版档里「仍需补译残留英文」的场景：poe.ninja 繁中站（/zh-tw/）。
+  // 站点自己已把大部分界面译成繁体，但 GGG 官方繁体缺失的词条仍显示英文，
+  // 这一档只补这些英文，不碰中文节点（避免与站点译文打架）。
+  // 只认 /zh-tw 前缀：英文站（无前缀）保持「显示网站原版」，不做整页机翻。
+  function residualMode() {
+    return bodyOriginal && IS_NINJA && termsLang === 'tc' && /^\/zh-tw(\/|$)/.test(location.pathname);
+  }
+
   async function runPass(root, force) {
-    if (!lang || bodyOriginal) return;                // EN 档：显示原版，不翻译
+    const residual = residualMode();
+    if (!lang || (bodyOriginal && !residual)) return;  // EN 档：显示原版，不翻译
     if (busy) {                          // 进行中：把根节点排到本轮之后
       // 语言切换要求「整页按新语言重跑」：本轮结束前必须记住这个意图，
       // 否则只把 body 塞进 extraRoots，后续 flushRoots 不带 force → 已译节点全被跳过 → 表现为切换无效
@@ -818,6 +969,8 @@
       try { await loadDict('sc'); } catch (e) { log('dict sc 失败', e && e.message); }
       await loadZhMaps().catch(() => {});   // 繁简字表（站点自带中文时用于本地转换）
       loadDict('tc').catch(() => {});   // 后台预加载繁体词表，供即时切换
+      if (residual || termsLang === 'tc') await loadOfficial('tc').catch(() => {});
+      else await loadOfficial('sc').catch(() => {});
       const dn = decorateItems();
       if (dn) log('items renamed', dn);
 
@@ -844,7 +997,7 @@
         const t = raw.trim();
         if (!t) continue;
         let r = null;
-        try { r = translateLocal(t); } catch (_) {}
+        try { r = residual ? translateResidual(t) : translateLocal(t); } catch (_) {}
         if (!r) {                   // 本地未命中 → 收集，稍后批量机翻
           bodies.set(t, protectTerms(t));
           jobs.push({ node: node, raw: raw, t: t });
@@ -857,6 +1010,7 @@
           mtMeta.set(node, r.mt);
           out = restoreTerms(r.mt.body, r.mt.list, bodyTermCode());   // 正文术语跟随当前语言
         } else if (r.dict) viaDict.add(node);
+        else if (r.official) offi.add(node);
         writeNode(node, raw, out);
         done++;
       }
@@ -898,7 +1052,7 @@
   function armObserver() {
     if (observer) return;
     observer = new MutationObserver((records) => {
-      if (!lang || bodyOriginal) return;
+      if (!lang || (bodyOriginal && !residualMode())) return;
       for (const r of records) {
         for (const n of r.addedNodes) {
           if (!n) continue;
@@ -914,7 +1068,7 @@
   }
 
   function flushRoots() {
-    if (!lang || bodyOriginal) { extraRoots.clear(); return; }
+    if (!lang || (bodyOriginal && !residualMode())) { extraRoots.clear(); return; }
     if (!extraRoots.size) return;
     const roots = [];
     extraRoots.forEach((n) => { if (n && n.isConnected) roots.push(n); });
@@ -1009,8 +1163,10 @@
       b.style.cssText = 'padding:2px 0;border-radius:5px;cursor:pointer;font-size:10px;text-align:center;border:1px solid transparent;transition:all .15s';
       b.addEventListener('click', (e) => {
         e.stopPropagation();
+        // Craft of Exile：切站点语言（站点服务端本地化），不是插件机翻
+        if (IS_COE) switchCoeLang(mode);
         // poe.ninja：EN/繁 点击的是「切换网站自身语言版本」，简档才是插件翻译
-        if (IS_NINJA && mode !== 'sc') switchSite(mode);
+        else if (IS_NINJA && mode !== 'sc') switchSite(mode);
         else setTerms(mode);
       });
       bar.appendChild(b);
@@ -1081,6 +1237,43 @@
     } catch (_) {}
   }
 
+  // 启动时对齐 poe.ninja 站点语言版本（站点自带 /zh-tw 繁体、/zh-cn 简体、无前缀英文）。
+  // 默认「繁體」进入英文 / 简中站时自动跳繁体站；默认「EN」进入繁 / 简中站时自动回英文站。
+  // 默认「简」不切换站点，继续由插件把当前页翻成简体（与悬浮球「简」按钮语义一致）。
+  const NINJA_ALIGN_KEY = 'poewa_ninja_align_target';
+  function ninjaSiteLang() {
+    if (/^\/zh-tw(\/|$)/.test(location.pathname)) return 'tc';
+    if (/^\/zh-cn(\/|$)/.test(location.pathname)) return 'sc';
+    return 'en';
+  }
+  function ninjaSiteTarget(mode) {
+    const bare = location.pathname.replace(/^\/(zh-tw|zh-cn)(?=\/|$)/, '') || '/';
+    return (mode === 'tc' ? '/zh-tw' : '') + bare + location.search + location.hash;
+  }
+  function autoAlignNinjaSiteOnBoot() {
+    if (!IS_NINJA) return false;
+    const want = termsLang === 'tc' || termsLang === 'en' ? termsLang : '';
+    if (!want) return false;
+    const cur = ninjaSiteLang();
+    let ss = null;
+    try { ss = window.sessionStorage; } catch (_) {}
+    if (cur === want) {
+      try { ss && ss.removeItem(NINJA_ALIGN_KEY); } catch (_) {}
+      return false;
+    }
+    const target = ninjaSiteTarget(want);
+    // 防止站点不接受目标语言而重定向回原 URL 时形成死循环：
+    // 同一标签页对同一个目标 URL 只自动跳一次；站点语言已匹配时清除标记。
+    try {
+      if (ss && ss.getItem(NINJA_ALIGN_KEY) === target) return false;
+      ss && ss.setItem(NINJA_ALIGN_KEY, target);
+    } catch (_) {}
+    log('site language', cur, '→', want, '(default)', target);
+    if (window.__poewaNoNav) { window.__lastNav = target; return true; }
+    try { location.replace(target); } catch (_) { location.href = target; }
+    return true;
+  }
+
   function updateBar() {
     const cur = termsLang;
     for (const k in barBtns) {
@@ -1122,6 +1315,15 @@
         return;
       }
 
+      if (offi.has(node)) {              // 官方模板：按新档位重算（EN 档回退原文，随后由整页重跑接管）
+        let hit = null;
+        if (termsLang !== 'en') {
+          try { hit = offTranslate(t, termsLang === 'tc' ? 'tc' : 'sc'); } catch (_) {}
+        }
+        node.nodeValue = hit && hit !== t ? lead + hit + tail : raw;
+        return;
+      }
+
       // 机翻节点：用缓存中的「含占位符机翻结果」重新回填术语
       const meta = mtMeta.get(node);
       if (!meta) return;
@@ -1142,6 +1344,22 @@
   // 不再像旧版那样「先把整页还原成英文 → 清空缓存 → 重新机翻」而出现长时间闪烁/等待。
   function setTerms(mode, fromStorage) {
     if (!mode) return;
+    // pobb.in：正文由官方词表引擎翻译，引擎只在启动时读一次语言（不支持热切换），
+    // 所以换档 / 从设置面板改动后整页重载，让它按新语言重建译文。
+    if (IS_POBB) {
+      const changed = mode !== termsLang;
+      termsLang = mode;
+      if (!bar) buildBar();
+      updateBar();
+      setBar(mode === 'en' ? '重载为原版…' : '重载翻译…');
+      (async () => {
+        // 必须先落盘再重载：引擎在启动时读一次语言，写库未完成就刷新会白切一次
+        try { if (changed) await saveSettingsAsync({ termsLang: mode }); } catch (_) {}
+        try { await chrome.storage.local.set({ marketTranslationPobbin: true }); } catch (_) {}
+        location.reload();
+      })();
+      return;
+    }
     const changed = mode !== termsLang;
     termsLang = mode;
     if (changed && !fromStorage) saveSettings({ termsLang: mode });
@@ -1152,6 +1370,7 @@
       applyTerms();                                  // 立即还原为站点原版
       setBar(IS_NINJA && mode !== 'en' ? '站点原版' : '原版英文');
       log('switch', mode, 'plain');
+      if (residualMode()) runPass(document.body, true);   // 繁中档：只补译站点残留英文
       return;
     }
     applyTerms();                                    // 既有译文的术语立刻换成新语言
@@ -1517,7 +1736,9 @@
   try {
     chrome.runtime.onMessage.addListener((msg, sender, sendResponse) => {
       if (!msg || msg.__poewa !== 'setterms') return;
-      if (msg.terms === 'sc' || msg.terms === 'tc' || msg.terms === 'en') setTerms(msg.terms);
+      if (msg.terms === 'sc' || msg.terms === 'tc' || msg.terms === 'en') {
+        if (IS_COE) switchCoeLang(msg.terms); else setTerms(msg.terms);
+      }
       if (sendResponse) sendResponse({ ok: true });
     });
   } catch (_) {}
@@ -1551,13 +1772,21 @@
       log('v' + BUILD + ' site=' + SITE + ' 已在设置中关闭汉化');
       return;
     }
+    if (IS_POBB) {
+      // pobb.in：装备/宝石/天赋/摘要交给 PoeXD 官方词表引擎（json/poe{1,2}/locales/* 的
+      // 物品名、词缀行、天赋与统计标签，精度高于机翻），本脚本只补译它没管到的页面文案，
+      // 并统一提供悬浮球三语与站点开关（POBB_OWNED 里已把这些区域整块跳过）。
+      log('pobb 模式：装备/宝石/天赋由官方词表引擎翻译，本层只补页面文案');
+    }
     if (IS_COE) {
       // 跟随站点自带语言选项（页面切换语言会整页刷新，重新执行 boot）
       termsLang = coeSiteLang();
     }
+    // poe.ninja：不要停在英文站再等用户点「繁」。按已保存的默认档位自动对齐站点版本。
+    if (autoAlignNinjaSiteOnBoot()) return;
     bodyOriginal = plainMode();          // EN 档 / ninja 繁档：显示站点原版
     lang = 'sc';
-    if (!IS_COE) { buildBar(); updateBar(); }   // Craft of Exile 使用站点语言选项，不显示悬浮球
+    buildBar(); updateBar();             // CoE 也有悬浮球：三档对应站点语言 cn/tw/us
     log('机翻服务:', mtProvider);
     // 先把持久层译文缓存预载进内存：翻页/刷新后直接命中，不再整页重新机翻
     await initCache().catch(() => {});
@@ -1596,9 +1825,20 @@
     log('v' + BUILD + ' ready site=' + SITE + ' terms=' + termsLang + ' plain=' + bodyOriginal + ' mt=' + mtProvider);
   }
 
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', boot, { once: true });
-  } else {
+  let booted = false;
+  function start() {
+    if (booted) return;
+    if (!document.body) return;
+    booted = true;
     boot();
   }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', start, { once: true });
+  }
+  start();
+  // 慢站兜底：body 出现前持续等待（document_start 注入 + 广告拖慢 load 的场景）
+  const bootTimer = setInterval(() => {
+    if (booted) { clearInterval(bootTimer); return; }
+    start();
+  }, 500);
 })();

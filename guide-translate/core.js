@@ -8,6 +8,15 @@
   const placeholder = /\{(\d+)\}/g;
   const caches = new WeakMap();
   const normalize = text => text.replace(/\\r\\n|\\n|\\r/g, ' ').replace(/\s+/g, ' ').trim();
+  function visibleGameText(text, terms) {
+    let previous;
+    do {
+      previous = text;
+      text = text.replace(/\[([^\][|]+)(?:\|([^\][|]+))?\]/g,
+        (_, id, label) => label || terms?.get(id.toLowerCase()) || id);
+    } while (text !== previous);
+    return normalize(text);
+  }
   const signature = text => [...new Set([...text.matchAll(placeholder)].map(m => m[1]))].sort().join(',');
   const escape = text => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   const scalar = '[+-]?(?:\\d+(?:\\.\\d+)?|\\.\\d+)';
@@ -101,5 +110,5 @@
     return result || null;
   }
 
-  return { normalize, signature, validatePair, matchWhole };
+  return { normalize, visibleGameText, signature, validatePair, matchWhole };
 });

@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "__MSG_extName__",
   "description": "__MSG_extDescription__",
-  "version": "0.1.3",
+  "version": "0.2.0",
   "icons": {
     "16": "icon/16.png",
     "32": "icon/32.png",
@@ -14,15 +14,19 @@
   "permissions": [
     "storage",
     "unlimitedStorage",
-    "scripting"
+    "alarms"
   ],
   "host_permissions": [
     "https://*/*",
     "http://localhost/*",
     "http://127.0.0.1/*",
     "https://*.pathofexile.com/*",
+    "https://*.pathofexile2.com/*",
     "https://*.pathofexile.tw/*",
     "https://poe.game.qq.com/*",
+    "https://poe.kakaogames.com/*",
+    "https://poe2.kakaogames.com/*",
+    "https://web.poecdn.com/*",
     "https://webtw.poecdn.com/*",
     "https://poecdn.game.qq.com/*",
     "https://poe.ninja/*",
@@ -40,15 +44,17 @@
     "https://www.poewiki.net/*",
     "https://poe2wiki.net/*",
     "https://www.poe2wiki.net/*",
+    "https://pobb.in/*",
     "https://translate.googleapis.com/*",
     "https://edge.microsoft.com/*",
     "https://api-edge.cognitive.microsofttranslator.com/*",
     "https://transmart.qq.com/*",
     "https://translate.yandex.net/*",
-    "https://api.mymemory.translated.net/*"
+    "https://api.mymemory.translated.net/*",
+    "https://translate.volcengine.com/*",
+    "https://api.anthropic.com/*"
   ],
   "optional_host_permissions": [
-    "https://pobb.in/*",
     "https://pastebin.com/*"
   ],
   "web_accessible_resources": [
@@ -65,7 +71,14 @@
         "json/poe1/locales/*/trade-items.json",
         "json/poe1/locales/*/mod-lines.json",
         "json/poe1/locales/*/stat-text-items.json",
+        "json/poe1/locales/*/stat-text-passives.json",
+        "json/poe1/locales/*/stat-text-skills.json",
+        "json/poe1/locales/*/passive-names.json",
         "json/poe1/stat-aliases.json",
+        "json/poe1/item-art.json",
+        "json/poe1/uniques.json",
+        "json/poe1/base-stats.json",
+        "json/poe1/currency-exchange-ids.json",
         "json/poe1/locales/*/result-labels.json",
         "json/poe1/mercenary.json",
         "json/poe1/locales/*/mercenary.json",
@@ -78,14 +91,27 @@
         "json/poe2/locales/*/trade-items.json",
         "json/poe2/locales/*/mod-lines.json",
         "json/poe2/locales/*/stat-text-items.json",
+        "json/poe2/locales/*/stat-text-passives.json",
+        "json/poe2/locales/*/stat-text-skills.json",
+        "json/poe2/locales/*/passive-names.json",
         "json/poe2/stat-aliases.json",
+        "json/poe2/item-art.json",
+        "json/poe2/uniques.json",
+        "json/poe2/currency-exchange-ids.json",
         "json/poe2/locales/*/result-labels.json",
-        "json/locales/*/trade-ui.json"
+        "json/locales/*/trade-ui.json",
+        "json/locales/pinyin.json",
+        "json/game-icons/index.json",
+        "json/game-icons/*.webp",
+        "json/poe2/socketables.json"
       ],
       "matches": [
         "*://*.pathofexile.com/*",
+        "*://*.pathofexile2.com/*",
         "*://*.pathofexile.tw/*",
-        "*://poe.game.qq.com/*"
+        "*://poe.game.qq.com/*",
+        "*://poe.kakaogames.com/*",
+        "*://poe2.kakaogames.com/*"
       ]
     },
     {
@@ -96,13 +122,29 @@
       "matches": [
         "*://*.pathofexile.com/*",
         "*://*.pathofexile.tw/*",
-        "*://poe.game.qq.com/*"
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://*.pathofexile2.com/*",
+        "*://poe.game.qq.com/*",
+        "*://poe.kakaogames.com/*",
+        "*://poe2.kakaogames.com/*"
       ]
     },
     {
       "resources": [
         "guide-translate/dict/lang-sc.json",
         "guide-translate/dict/lang-tc.json",
+        "guide-translate/dict/official-tc.json",
+        "guide-translate/dict/official-sc.json",
+        "guide-translate/dict/meta.json",
         "guide-translate/dict-src/poe-terms.json",
         "content-scripts/s2t.json"
       ],
@@ -120,7 +162,9 @@
         "*://poewiki.net/*",
         "*://*.poewiki.net/*",
         "*://poe2wiki.net/*",
-        "*://*.poe2wiki.net/*"
+        "*://*.poe2wiki.net/*",
+        "*://pobb.in/*",
+        "*://*.pobb.in/*"
       ]
     }
   ],
@@ -140,11 +184,34 @@
       "matches": [
         "*://*.pathofexile.com/trade*",
         "*://*.pathofexile.tw/trade*",
+        "*://*.pathofexile2.com/br/trade*",
+        "*://*.pathofexile2.com/de/trade*",
+        "*://*.pathofexile2.com/en/trade*",
+        "*://*.pathofexile2.com/es/trade*",
+        "*://*.pathofexile2.com/fr/trade*",
+        "*://*.pathofexile2.com/jp/trade*",
+        "*://*.pathofexile2.com/kr/trade*",
+        "*://*.pathofexile2.com/ru/trade*",
+        "*://*.pathofexile2.com/th/trade*",
+        "*://*.pathofexile2.com/tr/trade*",
+        "*://*.pathofexile2.com/trade*",
+        "*://poe.game.qq.com/trade*",
+        "*://poe.kakaogames.com/trade*",
+        "*://poe2.kakaogames.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/content.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.pathofexile.com/trade*",
+        "*://*.pathofexile.tw/trade*",
         "*://poe.game.qq.com/trade*"
       ],
       "run_at": "document_start",
       "js": [
-        "content-scripts/content.js",
         "lib/filter-highlight.js",
         "data/mod-highlight-rules.js",
         "lib/mod-number-highlight.js",
@@ -154,7 +221,11 @@
     {
       "matches": [
         "*://pathofexile.com/trade*",
-        "*://www.pathofexile.com/trade*"
+        "*://pathofexile2.com/en/trade*",
+        "*://pathofexile2.com/trade*",
+        "*://www.pathofexile.com/trade*",
+        "*://www.pathofexile2.com/en/trade*",
+        "*://www.pathofexile2.com/trade*"
       ],
       "run_at": "document_start",
       "js": [
@@ -165,7 +236,11 @@
     {
       "matches": [
         "*://pathofexile.com/trade*",
-        "*://www.pathofexile.com/trade*"
+        "*://pathofexile2.com/en/trade*",
+        "*://pathofexile2.com/trade*",
+        "*://www.pathofexile.com/trade*",
+        "*://www.pathofexile2.com/en/trade*",
+        "*://www.pathofexile2.com/trade*"
       ],
       "run_at": "document_start",
       "js": [
@@ -186,6 +261,94 @@
     },
     {
       "matches": [
+        "https://pobb.in/*"
+      ],
+      "run_at": "document_idle",
+      "js": [
+        "content-scripts/pobbin-translation.js"
+      ]
+    },
+    {
+      "matches": [
+        "*://*.pathofexile.com/trade*",
+        "*://*.pathofexile.tw/trade*",
+        "*://*.pathofexile2.com/br/trade*",
+        "*://*.pathofexile2.com/de/trade*",
+        "*://*.pathofexile2.com/en/trade*",
+        "*://*.pathofexile2.com/es/trade*",
+        "*://*.pathofexile2.com/fr/trade*",
+        "*://*.pathofexile2.com/jp/trade*",
+        "*://*.pathofexile2.com/kr/trade*",
+        "*://*.pathofexile2.com/ru/trade*",
+        "*://*.pathofexile2.com/th/trade*",
+        "*://*.pathofexile2.com/tr/trade*",
+        "*://*.pathofexile2.com/trade*",
+        "*://poe.game.qq.com/trade*",
+        "*://poe.kakaogames.com/trade*",
+        "*://poe2.kakaogames.com/trade*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/trade-early-requests.js"
+      ],
+      "world": "MAIN"
+    },
+    {
+      "matches": [
+        "*://*.pathofexile2.com/*",
+        "*://poe2.kakaogames.com/*"
+      ],
+      "exclude_matches": [
+        "*://*.pathofexile2.com/br/trade",
+        "*://*.pathofexile2.com/br/trade/*",
+        "*://*.pathofexile2.com/br/trade?*",
+        "*://*.pathofexile2.com/de/trade",
+        "*://*.pathofexile2.com/de/trade/*",
+        "*://*.pathofexile2.com/de/trade?*",
+        "*://*.pathofexile2.com/en/trade",
+        "*://*.pathofexile2.com/en/trade/*",
+        "*://*.pathofexile2.com/en/trade?*",
+        "*://*.pathofexile2.com/es/trade",
+        "*://*.pathofexile2.com/es/trade/*",
+        "*://*.pathofexile2.com/es/trade?*",
+        "*://*.pathofexile2.com/fr/trade",
+        "*://*.pathofexile2.com/fr/trade/*",
+        "*://*.pathofexile2.com/fr/trade?*",
+        "*://*.pathofexile2.com/jp/trade",
+        "*://*.pathofexile2.com/jp/trade/*",
+        "*://*.pathofexile2.com/jp/trade?*",
+        "*://*.pathofexile2.com/kr/trade",
+        "*://*.pathofexile2.com/kr/trade/*",
+        "*://*.pathofexile2.com/kr/trade?*",
+        "*://*.pathofexile2.com/ru/trade",
+        "*://*.pathofexile2.com/ru/trade/*",
+        "*://*.pathofexile2.com/ru/trade?*",
+        "*://*.pathofexile2.com/th/trade",
+        "*://*.pathofexile2.com/th/trade/*",
+        "*://*.pathofexile2.com/th/trade?*",
+        "*://*.pathofexile2.com/tr/trade",
+        "*://*.pathofexile2.com/tr/trade/*",
+        "*://*.pathofexile2.com/tr/trade?*",
+        "*://*.pathofexile2.com/trade",
+        "*://*.pathofexile2.com/trade/*",
+        "*://*.pathofexile2.com/trade2",
+        "*://*.pathofexile2.com/trade2/*",
+        "*://*.pathofexile2.com/trade2?*",
+        "*://*.pathofexile2.com/trade?*",
+        "*://poe2.kakaogames.com/trade",
+        "*://poe2.kakaogames.com/trade/*",
+        "*://poe2.kakaogames.com/trade2",
+        "*://poe2.kakaogames.com/trade2/*",
+        "*://poe2.kakaogames.com/trade2?*",
+        "*://poe2.kakaogames.com/trade?*"
+      ],
+      "run_at": "document_start",
+      "js": [
+        "content-scripts/trade-route-entry.js"
+      ]
+    },
+    {
+      "matches": [
         "*://mobalytics.gg/*",
         "*://*.mobalytics.gg/*",
         "*://maxroll.gg/*",
@@ -199,9 +362,11 @@
         "*://poewiki.net/*",
         "*://*.poewiki.net/*",
         "*://poe2wiki.net/*",
-        "*://*.poe2wiki.net/*"
+        "*://*.poe2wiki.net/*",
+        "*://pobb.in/*",
+        "*://*.pobb.in/*"
       ],
-      "run_at": "document_idle",
+      "run_at": "document_start",
       "js": [
         "guide-translate/core.js",
         "guide-translate/content.js"
